@@ -2,6 +2,8 @@
 
 Game Asset 관리용 독립형(Standalone) 에셋 볼트 & AI 레벨 디자인 연동 서버 (`Google Drive` · `rclone` · `로컬 HDD/NAS` 지원).
 
+![GAssetVault 설정 및 정보 화면에서 로컬 HDD·NAS와 Google Drive 저장소를 선택하고 캐시 용량과 교체 정책을 설정하는 모습](docs/images/settings.png)
+
 ---
 
 **설치 및 실행** · [Linux](#linux-설치와-사용) · [Windows](#windows-빠른-시작)
