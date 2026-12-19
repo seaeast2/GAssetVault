@@ -36,6 +36,7 @@ class IngestResult:
     deduplicated_assets: int = 0
     texture_bundles_created: int = 0
     errors: list[str] = field(default_factory=list)
+    pack_results: list[dict[str, object]] = field(default_factory=list)
 
 
 def _find_blender_executable(blender_path: str | None) -> str | None:
@@ -274,3 +275,83 @@ def ingest_source(
             result.texture_bundles_created += 1
 
     return result
+
+
+def ingest_source_recursive(
+    source_path: Path,
+    repo: VaultRepository,
+    config: VaultConfig,
+    pack_name: str | None = None,
+) -> IngestResult:
+    """Ingest a file, directory of loose assets, or directory containing nested .unitypackage/.zip archives."""
+    resolved = source_path.resolve()
+    if not resolved.is_dir():
+        return ingest_source(resolved, repo=repo, config=config, pack_name=pack_name)
+
+    archives = sorted(
+        p for p in resolved.rglob("*") if p.is_file() and p.suffix.lower() in {".unitypackage", ".zip"}
+    )
+    if not archives:
+        return ingest_source(resolved, repo=repo, config=config, pack_name=pack_name)
+
+    agg = IngestResult(pack_name=pack_name or resolved.name)
+    for archive in archives:
+        try:
+            sub = ingest_source(archive, repo=repo, config=config, pack_name=archive.stem)
+            agg.total_files += sub.total_files
+            agg.added_assets += sub.added_assets
+            agg.deduplicated_assets += sub.deduplicated_assets
+            agg.texture_bundles_created += sub.texture_bundles_created
+            agg.errors.extend(f"[{archive.name}] {e}" for e in sub.errors)
+            agg.pack_results.append(
+                {
+                    "pack_name": sub.pack_name,
+                    "source": str(archive),
+                    "total_files": sub.total_files,
+                    "added_assets": sub.added_assets,
+                    "deduplicated_assets": sub.deduplicated_assets,
+                    "texture_bundles_created": sub.texture_bundles_created,
+                    "errors": sub.errors,
+                }
+            )
+        except Exception as exc:
+            msg = f"[{archive.name}] {exc}"
+            agg.errors.append(msg)
+            agg.pack_results.append(
+                {
+                    "pack_name": archive.stem,
+                    "source": str(archive),
+                    "total_files": 0,
+                    "added_assets": 0,
+                    "deduplicated_assets": 0,
+                    "texture_bundles_created": 0,
+                    "errors": [str(exc)],
+                }
+            )
+
+    # Also ingest any loose standard asset files inside the directory tree
+    from gasset_vault.ingest.unpacker import STANDARD_EXTENSIONS
+
+    has_loose = any(
+        p.is_file() and p.suffix.lower().lstrip(".") in STANDARD_EXTENSIONS for p in resolved.rglob("*")
+    )
+    if has_loose:
+        loose_res = ingest_source(resolved, repo=repo, config=config, pack_name=pack_name or resolved.name)
+        agg.total_files += loose_res.total_files
+        agg.added_assets += loose_res.added_assets
+        agg.deduplicated_assets += loose_res.deduplicated_assets
+        agg.texture_bundles_created += loose_res.texture_bundles_created
+        agg.errors.extend(loose_res.errors)
+        agg.pack_results.append(
+            {
+                "pack_name": loose_res.pack_name,
+                "source": str(resolved),
+                "total_files": loose_res.total_files,
+                "added_assets": loose_res.added_assets,
+                "deduplicated_assets": loose_res.deduplicated_assets,
+                "texture_bundles_created": loose_res.texture_bundles_created,
+                "errors": loose_res.errors,
+            }
+        )
+
+    return agg

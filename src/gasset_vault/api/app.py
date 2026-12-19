@@ -17,7 +17,7 @@ from gasset_vault.config import VaultConfig
 from gasset_vault.db.models import AssetRecord, PackRecord, SearchQuery, StoragePackRecord
 from gasset_vault.db.repository import VaultRepository
 from gasset_vault.drive.rclone import find_rclone_executable
-from gasset_vault.ingest.pipeline import _find_blender_executable, ingest_source
+from gasset_vault.ingest.pipeline import _find_blender_executable, ingest_source, ingest_source_recursive
 from gasset_vault.pack.migrator import build_unpacked_assets
 from gasset_vault.resources import get_resource_path
 from gasset_vault.service import (
@@ -297,7 +297,7 @@ def create_app(config: VaultConfig | None = None, cache_manager: PackCacheManage
         src = Path(req.source_path)
         if not src.exists():
             raise HTTPException(status_code=404, detail=f"Source path not found: {src}")
-        res = ingest_source(src, repo=repo, config=cfg, pack_name=req.pack_name)
+        res = ingest_source_recursive(src, repo=repo, config=cfg, pack_name=req.pack_name)
         return {
             "pack_name": res.pack_name,
             "total_files": res.total_files,
@@ -305,6 +305,7 @@ def create_app(config: VaultConfig | None = None, cache_manager: PackCacheManage
             "deduplicated_assets": res.deduplicated_assets,
             "texture_bundles_created": res.texture_bundles_created,
             "errors": res.errors,
+            "pack_results": res.pack_results,
         }
 
     @app.post("/ingest/browse")
@@ -349,7 +350,7 @@ def create_app(config: VaultConfig | None = None, cache_manager: PackCacheManage
         if not src.exists():
             raise HTTPException(status_code=404, detail=f"경로를 찾을 수 없습니다: {src}")
 
-        ing = ingest_source(src, repo=repo, config=cfg, pack_name=req.pack_name)
+        ing = ingest_source_recursive(src, repo=repo, config=cfg, pack_name=req.pack_name)
         result: dict[str, Any] = {
             "ingest": {
                 "pack_name": ing.pack_name,
@@ -358,6 +359,7 @@ def create_app(config: VaultConfig | None = None, cache_manager: PackCacheManage
                 "deduplicated_assets": ing.deduplicated_assets,
                 "texture_bundles_created": ing.texture_bundles_created,
                 "errors": ing.errors,
+                "pack_results": ing.pack_results,
             },
             "pack_build": None,
             "sync_push": None,

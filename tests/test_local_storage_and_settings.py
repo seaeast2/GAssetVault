@@ -189,3 +189,43 @@ def test_ingest_pipeline_endpoint_and_add_tab(tmp_path: Path) -> None:
     assert body["pack_build"]["total_packs"] >= 1
     assert body["sync_push"]["status"] == "ok"
     assert (hdd_path / "index" / "vault.db").exists()
+
+
+def test_ingest_folder_recursively_unpacks_nested_archives(tmp_path: Path) -> None:
+    import io
+    import tarfile
+    import zipfile
+
+    root_dir = tmp_path / "nested_warehouse"
+    sub_dir = root_dir / "SubVendor"
+    sub_dir.mkdir(parents=True, exist_ok=True)
+
+    # Create a nested .zip
+    with zipfile.ZipFile(sub_dir / "ZipPack.zip", "w") as zf:
+        zf.writestr("Models/box.glb", os.urandom(4096))
+
+    # Create a nested .unitypackage
+    pkg_path = root_dir / "UnityPack.unitypackage"
+    with tarfile.open(pkg_path, "w:gz") as tf:
+        def _add(name: str, data: bytes) -> None:
+            info = tarfile.TarInfo(name=name)
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+
+        _add("g1/pathname", b"Assets/Models/sphere.glb\n00")
+        _add("g1/asset", os.urandom(4096))
+
+    cfg = VaultConfig(data_dir=tmp_path / "nested_vault")
+    app = create_app(cfg)
+    client = TestClient(app)
+
+    res = client.post(
+        "/ingest/pipeline",
+        json={"source_path": str(root_dir), "auto_pack": False, "auto_sync": False},
+    )
+    assert res.status_code == 200
+    ing = res.json()["ingest"]
+    assert ing["added_assets"] == 2
+    assert len(ing["pack_results"]) == 2
+    pack_names = {p["pack_name"] for p in ing["pack_results"]}
+    assert pack_names == {"UnityPack", "ZipPack"}

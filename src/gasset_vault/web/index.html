@@ -425,6 +425,18 @@
         <h2>시스템 정보</h2>
         <div class="kv-grid" id="sysInfoGrid"></div>
       </div>
+
+      <div class="section-card">
+        <div class="toolbar-row" style="margin-bottom:10px">
+          <h2 style="margin:0; margin-right:auto">AI 연동 가이드 (Codex / Claude / Antigravity용)</h2>
+          <button id="copyAiGuideBtn" type="button" class="primary">내용 복사</button>
+        </div>
+        <p class="hint" style="margin:0 0 10px 0">
+          아래 내용을 복사해 Codex, Claude Code, Antigravity, Cursor 등에 그대로 붙여넣으면 AI가 GAssetVault 연동 방법을 바로 이해하고 에셋을 검색·임포트할 수 있습니다.
+        </p>
+        <pre id="aiGuideText" style="max-height:360px; font-size:12px; line-height:1.55; white-space:pre-wrap"></pre>
+        <div id="aiGuideNotice" class="notice" style="margin-top:8px"></div>
+      </div>
     </div>
   </section>
 
@@ -629,6 +641,9 @@
           showNotice(notice, d.detail || '에셋 추가 실패', 'err');
         } else {
           const ing = d.ingest;
+          const packCountMsg = (ing.pack_results && ing.pack_results.length > 0)
+            ? ` (${ing.pack_results.length}개 아카이브/팩)`
+            : '';
           const packMsg = d.pack_build ? ` · Pack 생성 ${d.pack_build.total_packs}개` : '';
           const syncMsg = d.sync_push
             ? (d.sync_push.status === 'ok' ? ` · 동기화 완료(${d.sync_push.backend})` : ` · 동기화 실패`)
@@ -636,7 +651,7 @@
           const hasErr = (ing.errors && ing.errors.length > 0) || (d.sync_push && d.sync_push.status === 'error');
           showNotice(
             notice,
-            `완료: ${ing.pack_name} — 추가 ${ing.added_assets}개 / 중복 ${ing.deduplicated_assets}개${packMsg}${syncMsg}`,
+            `완료: ${ing.pack_name}${packCountMsg} — 추가 ${ing.added_assets}개 / 중복 ${ing.deduplicated_assets}개${packMsg}${syncMsg}`,
             hasErr ? 'warn' : 'ok'
           );
           refreshHealth();
@@ -757,7 +772,69 @@
         <div class="k">Blender 감지</div><div>${sys.blender_detected || '미감지'}</div>
         <div class="k">rclone 감지</div><div>${sys.rclone_detected || '미감지'}</div>
       `;
+
+      const apiBase = `http://${s.host}:${s.port}`;
+      const dataDirEsc = (sys.data_dir || '').replace(/\\/g, '\\\\');
+      const guideText = `이 프로젝트의 게임 에셋은 GAssetVault로 관리되고 있어. 아래 방법으로 에셋을 검색하고 프로젝트 폴더에 임포트해서 사용해줘.
+
+[1] HTTP REST API 사용 (GAssetVault 트레이/서버 실행 중일 때)
+- 기본 URL: ${apiBase}
+- 상태 확인: GET ${apiBase}/health
+- 에셋 검색 (로컬 즉시 응답, 네트워크 0회):
+  POST ${apiBase}/search
+  { "query": "chair", "asset_type": "3d", "limit": 5 }
+  -> 응답: id, name, bounds_meters([w,h,d] m), pivot, placement_type, thumbnail_url, is_cached, pack_size_bytes
+- 에셋 임포트 (캐시 미스 시 ~100MB Storage Pack 자동 다운로드·추출):
+  POST ${apiBase}/import
+  {
+    "asset_id": "<검색결과의 id>",
+    "target_dir": "<프로젝트 대상 폴더 절대경로>",
+    "engine_profile": "bevy",
+    "project_id": "<프로젝트명>",
+    "include_dependencies": true
+  }
+  -> engine_profile: "bevy"(GLB, 1m Y-up), "unity"(원본), "unreal"(원본, m->cm scale_hint=100.0), "generic"(GLB)
+  -> 응답: exported_file, bounds_meters, pivot, placement_type, scale_hint, cache_hit, dependencies
+- 캐시 상태 확인: GET ${apiBase}/cache/status
+- 자주 쓰는 팩 고정: POST ${apiBase}/cache/packs/{storage_pack_id}/pin
+
+[2] MCP (stdio) 연동 (Antigravity / Claude Code / Cursor / Codex)
+{
+  "mcpServers": {
+    "gasset-vault": {
+      "command": "%LOCALAPPDATA%\\\\Programs\\\\GAssetVault\\\\gasset-vault-cli.exe",
+      "args": ["mcp"],
+      "env": { "GASSET_VAULT_DATA_DIR": "${dataDirEsc}" }
     }
+  }
+}
+(개발 환경에서는 command를 "<저장소경로>\\\\.venv\\\\Scripts\\\\gasset-vault.exe"로 변경)
+- 제공 MCP 도구: search_assets, get_asset_details, import_asset, list_packs, get_cache_status, pin_pack
+
+[3] 권장 작업 순서
+1. search_assets / POST /search로 후보를 찾고, 같은 조건이면 is_cached=true 에셋을 우선 선택한다.
+2. bounds_meters, pivot, placement_type을 확인해 겹치지 않도록 배치한다.
+3. import_asset / POST /import로 대상 폴더에 복사하고 반환된 scale_hint를 적용한다.
+4. 반복 사용하는 핵심 팩은 pin_pack으로 캐시에 고정한다.`;
+      document.getElementById('aiGuideText').textContent = guideText;
+    }
+
+    document.getElementById('copyAiGuideBtn').onclick = async () => {
+      const text = document.getElementById('aiGuideText').textContent;
+      const notice = document.getElementById('aiGuideNotice');
+      try {
+        await navigator.clipboard.writeText(text);
+        showNotice(notice, 'AI 연동 가이드를 클립보드에 복사했습니다. Codex / Claude / Antigravity에 그대로 붙여넣으세요.', 'ok');
+      } catch {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        showNotice(notice, 'AI 연동 가이드를 복사했습니다.', 'ok');
+      }
+    };
 
     document.getElementById('saveSettingsBtn').onclick = async () => {
       const payload = {

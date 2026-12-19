@@ -16,7 +16,7 @@ from gasset_vault.db.models import SearchQuery
 from gasset_vault.db.repository import VaultRepository
 from gasset_vault.drive.local import LocalStorageClient
 from gasset_vault.drive.rclone import RcloneDriveClient
-from gasset_vault.ingest.pipeline import ingest_source
+from gasset_vault.ingest.pipeline import ingest_source, ingest_source_recursive
 from gasset_vault.mcp.server import create_mcp_server
 from gasset_vault.pack.migrator import build_unpacked_assets, migrate_existing_vault
 from gasset_vault.pack.packer import verify_storage_packs
@@ -123,7 +123,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "ingest":
         repo = VaultRepository(config.db_path)
-        res = ingest_source(args.source, repo=repo, config=config, pack_name=args.pack_name)
+        res = ingest_source_recursive(args.source, repo=repo, config=config, pack_name=args.pack_name)
         _print_json(
             {
                 "pack_name": res.pack_name,
@@ -132,6 +132,7 @@ def main(argv: list[str] | None = None) -> int:
                 "deduplicated_assets": res.deduplicated_assets,
                 "texture_bundles_created": res.texture_bundles_created,
                 "errors": res.errors,
+                "pack_results": res.pack_results,
             }
         )
         return 0
