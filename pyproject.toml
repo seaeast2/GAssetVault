@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "gasset-vault"
-version = "0.1.0"
+version = "0.0.2"
 description = "Game Asset 관리용 Google Drive 연동 관리자 & AI 레벨 디자인 에셋 볼트"
 readme = "README.md"
 requires-python = ">=3.11"

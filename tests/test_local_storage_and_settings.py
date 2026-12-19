@@ -151,3 +151,41 @@ def test_tray_icon_generation() -> None:
     img = create_tray_icon_image(64)
     assert img.size == (64, 64)
     assert img.mode == "RGBA"
+
+
+def test_ingest_pipeline_endpoint_and_add_tab(tmp_path: Path) -> None:
+    hdd_path = tmp_path / "pipeline_hdd"
+    src_dir = tmp_path / "new_pack_src"
+    src_dir.mkdir(parents=True, exist_ok=True)
+    (src_dir / "crate.glb").write_bytes(os.urandom(8 * 1024))
+
+    cfg = VaultConfig(
+        data_dir=tmp_path / "pipeline_vault",
+        storage_backend="local",
+        local_storage_path=hdd_path,
+        pack_target_bytes=50 * 1024,
+        pack_hard_max_bytes=60 * 1024,
+    )
+    app = create_app(cfg)
+    client = TestClient(app)
+
+    ui = client.get("/")
+    assert ui.status_code == 200
+    assert "tab-add" in ui.text
+    assert "수동으로 추가하는 방법" in ui.text
+
+    res = client.post(
+        "/ingest/pipeline",
+        json={
+            "source_path": str(src_dir),
+            "pack_name": "PipelinePack",
+            "auto_pack": True,
+            "auto_sync": True,
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["ingest"]["added_assets"] == 1
+    assert body["pack_build"]["total_packs"] >= 1
+    assert body["sync_push"]["status"] == "ok"
+    assert (hdd_path / "index" / "vault.db").exists()

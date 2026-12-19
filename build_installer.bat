@@ -6,15 +6,19 @@ REM GAssetVault Windows Packaging Script (PyInstaller + Inno)
 REM ==========================================================
 
 cd /d "%~dp0"
-set "APP_VERSION=0.0.1"
-if not "%~1"=="" set "APP_VERSION=%~1"
-
 if not exist ".venv\Scripts\python.exe" (
     echo [1/4] Creating virtual environment .venv...
     python -m venv .venv || goto :error
 )
 
 set "PY=.venv\Scripts\python.exe"
+
+set "APP_VERSION=%~1"
+if "%APP_VERSION%"=="" (
+    for /f "delims=" %%v in ('"%PY%" scripts\get_version.py') do set "APP_VERSION=%%v"
+)
+if "%APP_VERSION%"=="" set "APP_VERSION=0.0.2"
+echo [INFO] Building GAssetVault version %APP_VERSION%
 
 echo [2/4] Installing project and PyInstaller dependencies...
 "%PY%" -m pip install --upgrade pip || goto :error

@@ -58,6 +58,17 @@ class IngestRequest(BaseModel):
     pack_name: str | None = None
 
 
+class IngestPipelineRequest(BaseModel):
+    source_path: str
+    pack_name: str | None = None
+    auto_pack: bool = True
+    auto_sync: bool = False
+
+
+class BrowsePathRequest(BaseModel):
+    kind: str = "file"  # "file" | "folder"
+
+
 class PinRequest(BaseModel):
     reason: str | None = None
 
@@ -295,6 +306,79 @@ def create_app(config: VaultConfig | None = None, cache_manager: PackCacheManage
             "texture_bundles_created": res.texture_bundles_created,
             "errors": res.errors,
         }
+
+    @app.post("/ingest/browse")
+    def browse_path(req: BrowsePathRequest) -> dict[str, Any]:
+        try:
+            import tkinter as tk
+            from tkinter import filedialog
+
+            root = tk.Tk()
+            root.withdraw()
+            root.attributes("-topmost", True)
+            try:
+                if req.kind == "folder":
+                    selected = filedialog.askdirectory(title="추가할 에셋 폴더 선택")
+                else:
+                    selected = filedialog.askopenfilename(
+                        title="추가할 에셋 파일 선택",
+                        filetypes=[
+                            (
+                                "Game Assets",
+                                "*.unitypackage *.zip *.fbx *.glb *.gltf *.obj *.png *.jpg *.jpeg *.tga *.wav *.ogg *.mp3",
+                            ),
+                            ("All Files", "*.*"),
+                        ],
+                    )
+            finally:
+                root.destroy()
+            if not selected:
+                return {"ok": True, "cancelled": True, "path": ""}
+            return {"ok": True, "cancelled": False, "path": selected}
+        except Exception as exc:
+            return {
+                "ok": False,
+                "cancelled": False,
+                "path": "",
+                "message": f"파일 선택 창을 열 수 없습니다. 경로를 직접 입력해 주세요. ({exc})",
+            }
+
+    @app.post("/ingest/pipeline")
+    def ingest_pipeline(req: IngestPipelineRequest) -> dict[str, Any]:
+        src = Path(req.source_path)
+        if not src.exists():
+            raise HTTPException(status_code=404, detail=f"경로를 찾을 수 없습니다: {src}")
+
+        ing = ingest_source(src, repo=repo, config=cfg, pack_name=req.pack_name)
+        result: dict[str, Any] = {
+            "ingest": {
+                "pack_name": ing.pack_name,
+                "total_files": ing.total_files,
+                "added_assets": ing.added_assets,
+                "deduplicated_assets": ing.deduplicated_assets,
+                "texture_bundles_created": ing.texture_bundles_created,
+                "errors": ing.errors,
+            },
+            "pack_build": None,
+            "sync_push": None,
+        }
+
+        if req.auto_pack:
+            summary = build_unpacked_assets(repo, cfg)
+            result["pack_build"] = {
+                "total_packs": summary.total_packs,
+                "total_files_packed": summary.total_files_packed,
+                "total_deduplicated": summary.total_deduplicated,
+                "total_bytes": summary.total_bytes,
+            }
+
+        if req.auto_sync:
+            try:
+                result["sync_push"] = sync_push_vault(cfg, repo)
+            except Exception as exc:
+                result["sync_push"] = {"status": "error", "error": str(exc)}
+
+        return result
 
     # ---- Cache management endpoints ----
 

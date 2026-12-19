@@ -164,6 +164,7 @@
     <h1>GAssetVault</h1>
     <nav class="tabs">
       <button data-tab="browse" class="active">에셋 탐색</button>
+      <button data-tab="add">에셋 추가</button>
       <button data-tab="cache">캐시 관리</button>
       <button data-tab="settings">설정 및 정보</button>
     </nav>
@@ -191,7 +192,76 @@
     </div>
   </section>
 
-  <!-- Tab 2: Cache -->
+  <!-- Tab 2: Add Asset -->
+  <section id="tab-add" class="tab-pane">
+    <div class="container">
+      <div class="section-card">
+        <h2>새 에셋 자동 추가</h2>
+        <p class="hint" style="margin:0 0 14px 0">
+          <code>.unitypackage</code>, <code>.zip</code>, 폴더 또는 단일 에셋 파일(<code>.fbx</code>, <code>.glb</code>, <code>.png</code>, <code>.wav</code> 등)을 지정하면
+          압축 해제 → Unity <code>.mat</code> 매핑 → Blender <code>1m Y-up GLB</code> 변환·썸네일 렌더링 → DB 인덱싱 → (선택) Pack 빌드 및 저장소 동기화까지 한 번에 처리합니다.
+        </p>
+
+        <div class="field" style="margin-bottom:12px">
+          <label>추가할 파일 또는 폴더 경로</label>
+          <div class="toolbar-row" style="flex-wrap:nowrap">
+            <input id="addSourcePath" type="text" placeholder="D:\Works\Unity\Warehouse\NewPack.unitypackage" style="flex:1" />
+            <button id="browseFileBtn" type="button" class="secondary">파일 선택...</button>
+            <button id="browseFolderBtn" type="button" class="secondary">폴더 선택...</button>
+          </div>
+        </div>
+
+        <div class="field" style="max-width:380px; margin-bottom:14px">
+          <label>팩 이름 (선택, 비워두면 파일/폴더 이름 사용)</label>
+          <input id="addPackName" type="text" placeholder="예: MySciFiPack" />
+        </div>
+
+        <div style="display:flex; flex-direction:column; gap:8px; margin-bottom:16px">
+          <label style="display:flex; gap:8px; align-items:center; cursor:pointer">
+            <input id="addAutoPack" type="checkbox" checked />
+            <span>~100 MiB Storage Pack 자동 생성 (<code>pack build</code>)</span>
+          </label>
+          <label style="display:flex; gap:8px; align-items:center; cursor:pointer">
+            <input id="addAutoSync" type="checkbox" />
+            <span>현재 설정된 저장소(Google Drive / 로컬 HDD)로 자동 동기화 (<code>sync push</code>)</span>
+          </label>
+        </div>
+
+        <div class="toolbar-row">
+          <button id="runAddPipelineBtn" type="button" class="primary">에셋 추가 및 자동 처리 시작</button>
+        </div>
+        <div id="addNotice" class="notice" style="margin-top:12px"></div>
+        <pre id="addResultLog" style="display:none; margin-top:10px; max-height:240px"></pre>
+      </div>
+
+      <div class="section-card">
+        <h2>수동으로 추가하는 방법 (간단 매뉴얼)</h2>
+        <p class="hint" style="margin:0 0 10px 0">
+          터미널(CLI)에서 직접 실행할 때는 아래 <strong>3단계</strong>만 순서대로 실행하면 됩니다.
+          (인스톨러 설치 환경에서는 <code>.\.venv\Scripts\gasset-vault.exe</code> 대신 <code>gasset-vault-cli.exe</code> 사용)
+        </p>
+        <pre style="max-height:none; font-size:12px; line-height:1.6"># 1) 새 에셋 인제스트 (압축 해제, .mat 매핑, GLB 변환 &amp; 썸네일, DB 등록)
+.\.venv\Scripts\gasset-vault.exe ingest "D:\경로\새_에셋팩.unitypackage"
+#    팩 이름을 직접 지정할 때: --pack-name "MySciFiPack"
+
+# 2) 새로 추가된(미패킹) 에셋만 ~100 MiB Storage Pack으로 증분 패킹
+.\.venv\Scripts\gasset-vault.exe pack build
+
+# 3) 설정된 저장소(Google Drive / 로컬 HDD)로 업로드 &amp; DB 갱신
+.\.venv\Scripts\gasset-vault.exe sync push</pre>
+        <div class="kv-grid" style="margin-top:12px">
+          <div class="k">지원 포맷</div>
+          <div><code>.unitypackage</code>, <code>.zip</code>, 폴더, <code>.fbx</code>, <code>.glb</code>, <code>.gltf</code>, <code>.obj</code>, <code>.png</code>, <code>.jpg</code>, <code>.jpeg</code>, <code>.tga</code>, <code>.wav</code>, <code>.ogg</code>, <code>.mp3</code></div>
+          <div class="k">전체 팩 재구성</div>
+          <div>기존 팩의 GLB/썸네일을 다시 생성해 Storage Pack을 통째로 갱신할 때만 <code>gasset-vault pack migrate --rebuild</code> 후 <code>sync push</code> 실행</div>
+          <div class="k">HTTP API 방식</div>
+          <div><code>POST /ingest</code> → <code>POST /packs/build</code> → <code>POST /sync/push</code> (또는 <code>POST /ingest/pipeline</code> 한 번에 호출)</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Tab 3: Cache -->
   <section id="tab-cache" class="tab-pane">
     <div class="container">
       <div class="kpi-row">
@@ -375,7 +445,7 @@
     // ---- Tab Routing ----
     const tabBtns = document.querySelectorAll('nav.tabs button');
     function switchTab(name) {
-      if (!['browse', 'cache', 'settings'].includes(name)) name = 'browse';
+      if (!['browse', 'add', 'cache', 'settings'].includes(name)) name = 'browse';
       tabBtns.forEach(b => b.classList.toggle('active', b.dataset.tab === name));
       document.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.id === `tab-${name}`));
       if (location.hash !== `#${name}`) history.replaceState(null, '', `#${name}`);
@@ -498,6 +568,86 @@
 
     document.getElementById('searchBtn').onclick = search;
     document.getElementById('query').addEventListener('keydown', (e) => { if (e.key === 'Enter') search(); });
+
+    // ---- Add Asset Tab ----
+    async function browsePath(kind) {
+      const notice = document.getElementById('addNotice');
+      try {
+        const res = await fetch('/ingest/browse', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ kind })
+        });
+        const d = await res.json();
+        if (!d.ok) {
+          showNotice(notice, d.message || '파일 선택 창을 열 수 없습니다.', 'err');
+          return;
+        }
+        if (!d.cancelled && d.path) {
+          document.getElementById('addSourcePath').value = d.path;
+        }
+      } catch (e) {
+        showNotice(notice, `경로 선택 실패: ${e}`, 'err');
+      }
+    }
+    document.getElementById('browseFileBtn').onclick = () => browsePath('file');
+    document.getElementById('browseFolderBtn').onclick = () => browsePath('folder');
+
+    document.getElementById('runAddPipelineBtn').onclick = async () => {
+      const src = document.getElementById('addSourcePath').value.trim();
+      const packName = document.getElementById('addPackName').value.trim() || null;
+      const autoPack = document.getElementById('addAutoPack').checked;
+      const autoSync = document.getElementById('addAutoSync').checked;
+      const notice = document.getElementById('addNotice');
+      const logEl = document.getElementById('addResultLog');
+
+      if (!src) {
+        showNotice(notice, '추가할 파일 또는 폴더 경로를 입력하거나 선택해 주세요.', 'err');
+        return;
+      }
+
+      const btn = document.getElementById('runAddPipelineBtn');
+      btn.disabled = true;
+      logEl.style.display = 'none';
+      showNotice(notice, '에셋 인제스트 및 자동 처리 중입니다. (대용량 팩은 수 분 걸릴 수 있습니다)...', 'warn');
+
+      try {
+        const res = await fetch('/ingest/pipeline', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            source_path: src,
+            pack_name: packName,
+            auto_pack: autoPack,
+            auto_sync: autoSync
+          })
+        });
+        const d = await res.json();
+        logEl.textContent = JSON.stringify(d, null, 2);
+        logEl.style.display = 'block';
+        if (!res.ok) {
+          showNotice(notice, d.detail || '에셋 추가 실패', 'err');
+        } else {
+          const ing = d.ingest;
+          const packMsg = d.pack_build ? ` · Pack 생성 ${d.pack_build.total_packs}개` : '';
+          const syncMsg = d.sync_push
+            ? (d.sync_push.status === 'ok' ? ` · 동기화 완료(${d.sync_push.backend})` : ` · 동기화 실패`)
+            : '';
+          const hasErr = (ing.errors && ing.errors.length > 0) || (d.sync_push && d.sync_push.status === 'error');
+          showNotice(
+            notice,
+            `완료: ${ing.pack_name} — 추가 ${ing.added_assets}개 / 중복 ${ing.deduplicated_assets}개${packMsg}${syncMsg}`,
+            hasErr ? 'warn' : 'ok'
+          );
+          refreshHealth();
+          search();
+        }
+      } catch (e) {
+        showNotice(notice, `요청 실패: ${e}`, 'err');
+      } finally {
+        btn.disabled = false;
+      }
+    };
 
     // ---- Cache Tab ----
     async function loadCacheStatus() {
