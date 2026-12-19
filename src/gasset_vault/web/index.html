@@ -205,7 +205,7 @@
         <div class="field" style="margin-bottom:12px">
           <label>추가할 파일 또는 폴더 경로</label>
           <div class="toolbar-row" style="flex-wrap:nowrap">
-            <input id="addSourcePath" type="text" placeholder="D:\Works\Unity\Warehouse\NewPack.unitypackage" style="flex:1" />
+            <input id="addSourcePath" type="text" placeholder="서버의 절대 경로 입력" style="flex:1" />
             <button id="browseFileBtn" type="button" class="secondary">파일 선택...</button>
             <button id="browseFolderBtn" type="button" class="secondary">폴더 선택...</button>
           </div>
@@ -238,17 +238,17 @@
         <h2>수동으로 추가하는 방법 (간단 매뉴얼)</h2>
         <p class="hint" style="margin:0 0 10px 0">
           터미널(CLI)에서 직접 실행할 때는 아래 <strong>3단계</strong>만 순서대로 실행하면 됩니다.
-          (인스톨러 설치 환경에서는 <code>.\.venv\Scripts\gasset-vault.exe</code> 대신 <code>gasset-vault-cli.exe</code> 사용)
+          설치된 실행 파일의 절대 경로는 설정 탭의 MCP 예시에서 확인하세요.
         </p>
         <pre style="max-height:none; font-size:12px; line-height:1.6"># 1) 새 에셋 인제스트 (압축 해제, .mat 매핑, GLB 변환 &amp; 썸네일, DB 등록)
-.\.venv\Scripts\gasset-vault.exe ingest "D:\경로\새_에셋팩.unitypackage"
+gasset-vault ingest "새_에셋팩.unitypackage"
 #    팩 이름을 직접 지정할 때: --pack-name "MySciFiPack"
 
 # 2) 새로 추가된(미패킹) 에셋만 ~100 MiB Storage Pack으로 증분 패킹
-.\.venv\Scripts\gasset-vault.exe pack build
+gasset-vault pack build
 
 # 3) 설정된 저장소(Google Drive / 로컬 HDD)로 업로드 &amp; DB 갱신
-.\.venv\Scripts\gasset-vault.exe sync push</pre>
+gasset-vault sync push</pre>
         <div class="kv-grid" style="margin-top:12px">
           <div class="k">지원 포맷</div>
           <div><code>.unitypackage</code>, <code>.zip</code>, 폴더, <code>.fbx</code>, <code>.glb</code>, <code>.gltf</code>, <code>.obj</code>, <code>.png</code>, <code>.jpg</code>, <code>.jpeg</code>, <code>.tga</code>, <code>.wav</code>, <code>.ogg</code>, <code>.mp3</code></div>
@@ -344,7 +344,7 @@
         <div id="backendFieldsLocal" class="form-grid" style="display:none">
           <div class="field" style="grid-column: 1 / -1">
             <label>로컬 저장소 폴더 경로 (예: E:\GameAssetArchive 또는 /mnt/nas/GAssetVault)</label>
-            <input id="setLocalPath" type="text" placeholder="D:\GAssetArchive" />
+            <input id="setLocalPath" type="text" placeholder="서버의 절대 경로 입력" />
           </div>
         </div>
         <div id="backendFieldsRclone" class="form-grid" style="display:none">
@@ -360,7 +360,7 @@
         <div id="backendFieldsApi" class="form-grid" style="display:none">
           <div class="field">
             <label>OAuth credentials.json 경로</label>
-            <input id="setGoogleCreds" type="text" placeholder="C:\path\to\credentials.json" />
+            <input id="setGoogleCreds" type="text" placeholder="서버의 절대 경로 입력" />
           </div>
           <div class="field">
             <label>Google Drive 루트 폴더 ID (선택)</label>
@@ -543,7 +543,7 @@
         </div>
         <div class="field">
           <label>빠른 임포트 (대상 프로젝트 폴더)</label>
-          <input id="impDir" type="text" placeholder="D:\\Works\\Rust\\REngine\\assets\\imported" />
+          <input id="impDir" type="text" placeholder="서버의 절대 경로 입력" />
         </div>
         <div class="toolbar-row">
           <select id="impProfile" style="flex:1">
@@ -592,7 +592,7 @@
         });
         const d = await res.json();
         if (!d.ok) {
-          showNotice(notice, d.message || '파일 선택 창을 열 수 없습니다.', 'err');
+          showNotice(notice, (d.message || '파일 선택 창을 열 수 없습니다.') + ' 서버의 절대 경로를 직접 입력하세요.', 'err');
           return;
         }
         if (!d.cancelled && d.path) {
@@ -774,7 +774,6 @@
       `;
 
       const apiBase = `http://${s.host}:${s.port}`;
-      const dataDirEsc = (sys.data_dir || '').replace(/\\/g, '\\\\');
       const guideText = `이 프로젝트의 게임 에셋은 GAssetVault로 관리되고 있어. 아래 방법으로 에셋을 검색하고 프로젝트 폴더에 임포트해서 사용해줘.
 
 [1] HTTP REST API 사용 (GAssetVault 트레이/서버 실행 중일 때)
@@ -802,13 +801,13 @@
 {
   "mcpServers": {
     "gasset-vault": {
-      "command": "%LOCALAPPDATA%\\\\Programs\\\\GAssetVault\\\\gasset-vault-cli.exe",
+      "command": ${JSON.stringify(sys.cli_path)},
       "args": ["mcp"],
-      "env": { "GASSET_VAULT_DATA_DIR": "${dataDirEsc}" }
+      "env": { "GASSET_VAULT_DATA_DIR": ${JSON.stringify(sys.data_dir)} }
     }
   }
 }
-(개발 환경에서는 command를 "<저장소경로>\\\\.venv\\\\Scripts\\\\gasset-vault.exe"로 변경)
+
 - 제공 MCP 도구: search_assets, get_asset_details, import_asset, list_packs, get_cache_status, pin_pack
 
 [3] 권장 작업 순서

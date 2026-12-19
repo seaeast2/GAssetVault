@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+import sys
 import threading
 from pathlib import Path
 from typing import Any
@@ -87,6 +88,14 @@ class TestStorageRequest(BaseModel):
 
 def _system_info(cfg: VaultConfig, repo: VaultRepository) -> dict[str, Any]:
     disk = shutil.disk_usage(cfg.data_dir)
+    if getattr(sys, "frozen", False):
+        command = Path(sys.executable).with_name("gasset-vault-cli.exe" if sys.platform == "win32" else "gasset-vault-cli")
+        for link in (Path.home() / ".local/bin/gasset-vault", Path("/usr/bin/gasset-vault")):
+            if link.is_symlink() and link.resolve() == command.resolve():
+                command = link
+                break
+    else:
+        command = Path(sys.executable).with_name("gasset-vault.exe" if sys.platform == "win32" else "gasset-vault")
     blender = _find_blender_executable(cfg.blender_path)
     try:
         rclone_exe = find_rclone_executable(cfg.rclone_path)
@@ -96,6 +105,7 @@ def _system_info(cfg: VaultConfig, repo: VaultRepository) -> dict[str, Any]:
     return {
         "version": __version__,
         "data_dir": str(cfg.data_dir),
+        "cli_path": str(command),
         "db_bytes": db_bytes,
         "asset_count": repo.count_assets(),
         "source_pack_count": len(repo.list_packs()),

@@ -12,7 +12,7 @@ from gasset_vault.cache.manager import PackCacheManager
 from gasset_vault.config import VaultConfig
 from gasset_vault.db.models import AssetRecord
 from gasset_vault.db.repository import VaultRepository
-from gasset_vault.drive.local import LocalStorageClient
+from gasset_vault.index_sync import pull_index
 from gasset_vault.pack.extractor import compute_sha256
 from gasset_vault.pack.migrator import migrate_existing_vault
 from gasset_vault.service import import_asset_to_target
@@ -67,7 +67,8 @@ def test_local_storage_end_to_end_without_google_drive(tmp_path: Path) -> None:
         min_free_disk_bytes=1024,
     )
     client_cfg.ensure_dirs()
-    LocalStorageClient(hdd_path).download_file("index/vault.db", client_cfg.db_path)
+    assert pull_index(client_cfg) is None
+    src_glb.unlink()
     client_repo = VaultRepository(client_cfg.db_path)
     cm = PackCacheManager(client_cfg, client_repo)
 

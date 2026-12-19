@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=GAssetVault
+Comment=Browse and import game assets
+Exec=/usr/bin/gasset-vault desktop
+Icon=folder-pictures
+Terminal=true
+Categories=Development;Graphics;

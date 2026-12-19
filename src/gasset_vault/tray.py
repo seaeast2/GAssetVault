@@ -140,3 +140,35 @@ def run_tray(config: VaultConfig | None = None, open_browser: bool = False) -> i
         server.should_exit = True
         server_thread.join(timeout=5.0)
     return 0
+
+
+def run_desktop(cfg: VaultConfig) -> int:
+    """Open the local Web UI, starting a foreground server only when necessary."""
+    import httpx
+
+    url = f"http://{cfg.host}:{cfg.port}"
+    if _is_port_in_use(cfg.host, cfg.port):
+        try:
+            response = httpx.get(url + "/health", timeout=2, trust_env=False)
+            response.raise_for_status()
+            info = response.json()
+            if info.get("status") == "ok" and info.get("db_path") == str(cfg.db_path):
+                webbrowser.open(url)
+                return 0
+        except (httpx.HTTPError, ValueError, AttributeError):
+            pass
+        raise RuntimeError(f"Port already in use by another application or vault: {url}")
+
+    server = uvicorn.Server(uvicorn.Config(create_app(cfg), host=cfg.host, port=cfg.port))
+
+    def open_when_ready():
+        import time
+
+        while not server.started and not server.should_exit:
+            time.sleep(0.1)
+        if server.started:
+            webbrowser.open(url)
+
+    threading.Thread(target=open_when_ready, daemon=True).start()
+    server.run()
+    return 0

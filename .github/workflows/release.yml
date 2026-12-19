@@ -1,0 +1,146 @@
+name: Build and release GAssetVault
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            python scripts/get_version.py "$GITHUB_REF_NAME"
+          else
+            python scripts/get_version.py
+          fi
+      - name: Windows tests and installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install -e ".[build,dev]"
+          if ($LASTEXITCODE) { exit 1 }
+          python -m pytest -q
+          if ($LASTEXITCODE) { exit 1 }
+          choco install innosetup -y --no-progress
+          if ($LASTEXITCODE) { exit 1 }
+          python -m PyInstaller --clean --noconfirm GAssetVault.spec
+          if ($LASTEXITCODE) { exit 1 }
+          $version = python scripts/get_version.py
+          & ".\dist\GAssetVault\gasset-vault-cli.exe" --help
+          if ($LASTEXITCODE) { exit 1 }
+          $iscc = Get-ChildItem -Path "C:\Program Files*\Inno Setup *\ISCC.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$iscc) { throw 'ISCC.exe was not found' }
+          & $iscc.FullName /DMyAppVersion=$version scripts\installer.iss
+          if ($LASTEXITCODE) { exit 1 }
+          if (!(Test-Path "dist/GAssetVault-Setup-$version.exe")) { exit 1 }
+      - name: Linux tests and packages
+        if: runner.os == 'Linux'
+        run: ./build_linux.sh --deb
+      - name: Publish sample pack
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then source build/linux-venv/bin/activate; fi
+          python scripts/check_sharing.py publish sample
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sample-${{ runner.os }}
+          path: sample/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ runner.os }}
+          if-no-files-found: error
+          path: |
+            dist/*.exe
+            dist/*.tar.gz
+            dist/*.deb
+
+  sharing:
+    needs: build
+    strategy:
+      matrix:
+        include:
+          - {os: windows-latest, source: Linux}
+          - {os: ubuntu-24.04, source: Windows}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: sample-${{ matrix.source }}
+          path: sample
+      - run: python -m pip install -e .
+      - run: python scripts/check_sharing.py consume sample
+
+  install:
+    needs: build
+    strategy:
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages-Linux
+          path: dist
+      - name: Check user installation and deb lifecycle
+        run: |
+          scripts/linux/check_install.sh dist/*.tar.gz
+          version=$(python3 scripts/get_version.py)
+          deb=$(echo dist/*.deb)
+          test "$(dpkg-deb -f "$deb" Version)" = "$version"
+          dpkg-deb -R "$deb" build-old
+          sed -i 's/^Version:.*/Version: 0.0.0/' build-old/DEBIAN/control
+          dpkg-deb --root-owner-group --build build-old old.deb
+          sudo apt-get install -y ./old.deb
+          sudo apt-get install -y "./$deb"
+          python3 scripts/linux/smoke.py /usr/bin/gasset-vault "$version"
+          sudo apt-get remove -y gasset-vault
+          sudo apt-get install -y "./$deb"
+          gasset-vault --help
+          sudo apt-get purge -y gasset-vault
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [install, sharing]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: packages-*
+          path: dist
+          merge-multiple: true
+      - working-directory: dist
+        run: |
+          v=${GITHUB_REF_NAME#v}
+          sha256sum "GAssetVault-Setup-$v.exe" "GAssetVault-$v-linux-x86_64.tar.gz" "gasset-vault_${v}_amd64.deb" > SHA256SUMS
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          fail_on_unmatched_files: true
+          body: |
+            Windows x64 and Ubuntu 22.04/24.04 amd64 packages.
+            See README for installation, updates and removal. Tray support depends on the desktop.
+            Blender and rclone are optional. Use one publisher per vault.

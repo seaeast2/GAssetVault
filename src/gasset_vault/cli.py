@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from pathlib import Path
 
 import uvicorn
@@ -14,14 +13,14 @@ from gasset_vault.cache.manager import PackCacheManager
 from gasset_vault.config import VaultConfig
 from gasset_vault.db.models import SearchQuery
 from gasset_vault.db.repository import VaultRepository
-from gasset_vault.drive.local import LocalStorageClient
+from gasset_vault.index_sync import pull_index, vault_session
 from gasset_vault.drive.rclone import RcloneDriveClient
 from gasset_vault.ingest.pipeline import ingest_source, ingest_source_recursive
 from gasset_vault.mcp.server import create_mcp_server
 from gasset_vault.pack.migrator import build_unpacked_assets, migrate_existing_vault
 from gasset_vault.pack.packer import verify_storage_packs
 from gasset_vault.sync_service import map_rclone_drive_ids, sync_push_vault
-from gasset_vault.tray import run_tray
+from gasset_vault.tray import run_desktop, run_tray
 
 
 def _print_json(data: object) -> None:
@@ -36,6 +35,7 @@ def main(argv: list[str] | None = None) -> int:
     p_serve.add_argument("--host", default=None)
     p_serve.add_argument("--port", type=int, default=None)
 
+    sub.add_parser("desktop", help="Open the Web UI and start a server if needed")
     p_tray = sub.add_parser("tray", help="Start background HTTP server with system tray icon")
     p_tray.add_argument("--open", dest="open_browser", action="store_true", help="Open Web UI on launch")
 
@@ -108,10 +108,27 @@ def main(argv: list[str] | None = None) -> int:
     config = VaultConfig.load_with_settings()
     config.ensure_dirs()
 
+    try:
+        if args.command == "sync" and args.sync_cmd == "pull-index":
+            if args.remote:
+                config.rclone_remote = args.remote
+            backup = pull_index(config)
+            _print_json({"status": "ok", "db_path": str(config.db_path), "backup": str(backup) if backup else None})
+            return 0
+        with vault_session(config):
+            return _run(args, config)
+    except (RuntimeError, ValueError, OSError) as exc:
+        raise SystemExit(str(exc)) from exc
+
+
+def _run(args: argparse.Namespace, config: VaultConfig) -> int:
     if args.command == "serve":
         app = create_app(config)
         uvicorn.run(app, host=args.host or config.host, port=args.port or config.port)
         return 0
+
+    if args.command == "desktop":
+        return run_desktop(config)
 
     if args.command == "tray":
         return run_tray(config, open_browser=args.open_browser)
@@ -242,18 +259,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "sync":
         if args.remote:
             config.rclone_remote = args.remote
-
-        if args.sync_cmd == "pull-index":
-            tmp_db = config.db_path.with_suffix(".db.tmp")
-            if config.effective_storage_backend == "local":
-                if not config.local_storage_path:
-                    raise SystemExit("local_storage_path is not configured.")
-                LocalStorageClient(config.local_storage_path).download_file("index/vault.db", tmp_db)
-            else:
-                RcloneDriveClient(config).download_file("index/vault.db", tmp_db)
-            os.replace(tmp_db, config.db_path)
-            _print_json({"status": "ok", "db_path": str(config.db_path)})
-            return 0
 
         repo = VaultRepository(config.db_path)
 

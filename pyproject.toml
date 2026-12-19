@@ -4,14 +4,14 @@ build-backend = "hatchling.build"
 
 [project]
 name = "gasset-vault"
-version = "0.0.2"
+dynamic = ["version"]
 description = "Game Asset 관리용 Google Drive 연동 관리자 & AI 레벨 디자인 에셋 볼트"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.32.0",
-    "mcp>=1.2.0",
+    "mcp>=2.4,<3",
     "pydantic>=2.9.0",
     "pydantic-settings>=2.6.0",
     "pillow>=11.0.0",
@@ -36,6 +36,9 @@ build = [
 
 [project.scripts]
 gasset-vault = "gasset_vault.cli:main"
+
+[tool.hatch.version]
+path = "src/gasset_vault/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/gasset_vault"]

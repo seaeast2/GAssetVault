@@ -13,11 +13,10 @@ if not exist ".venv\Scripts\python.exe" (
 
 set "PY=.venv\Scripts\python.exe"
 
-set "APP_VERSION=%~1"
-if "%APP_VERSION%"=="" (
-    for /f "delims=" %%v in ('"%PY%" scripts\get_version.py') do set "APP_VERSION=%%v"
-)
-if "%APP_VERSION%"=="" set "APP_VERSION=0.0.2"
+set "APP_VERSION="
+for /f "delims=" %%v in ('"%PY%" scripts\get_version.py') do set "APP_VERSION=%%v"
+if not defined APP_VERSION goto :error
+if not "%~1"=="" if not "%~1"=="%APP_VERSION%" goto :error
 echo [INFO] Building GAssetVault version %APP_VERSION%
 
 echo [2/4] Installing project and PyInstaller dependencies...
@@ -57,4 +56,4 @@ exit /b 0
 :error
 echo.
 echo [ERROR] Build failed with exit code %errorlevel%.
-exit /b %errorlevel%
+exit /b 1

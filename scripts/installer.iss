@@ -1,6 +1,6 @@
 ; Inno Setup 6 script for GAssetVault Windows Installer
 #ifndef MyAppVersion
-  #define MyAppVersion "0.1.0"
+  #error MyAppVersion is required
 #endif
 #ifndef MyDistDir
   #define MyDistDir "..\dist\GAssetVault"

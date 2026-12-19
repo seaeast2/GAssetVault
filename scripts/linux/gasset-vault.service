@@ -1,0 +1,10 @@
+[Unit]
+Description=GAssetVault local asset server
+
+[Service]
+ExecStart=/usr/bin/gasset-vault serve
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

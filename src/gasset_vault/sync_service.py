@@ -10,7 +10,7 @@ from gasset_vault.db.repository import VaultRepository
 from gasset_vault.drive.local import LocalStorageClient
 from gasset_vault.drive.rclone import RcloneDriveClient, find_rclone_executable
 from gasset_vault.drive.storage import DriveStorage
-from gasset_vault.pack.extractor import compute_sha256
+from gasset_vault.index_sync import publish_index
 
 
 def test_storage_connection(
@@ -100,7 +100,7 @@ def sync_push_vault(
 ) -> dict[str, Any]:
     """Push packed Storage Packs and index/vault.db to the configured backend."""
     backend = config.effective_storage_backend
-    sha_path = config.data_dir / "vault.db.sha256"
+
 
     if backend == "local":
         if not config.local_storage_path:
@@ -127,9 +127,7 @@ def sync_push_vault(
                     repo.update_storage_pack_drive_info(sp.id, fid, rel)
                 uploaded_packs += 1
 
-        sha_path.write_text(compute_sha256(config.db_path), encoding="utf-8")
-        client.upload_file(config.db_path, name="index/vault.db")
-        client.upload_file(sha_path, name="index/vault.db.sha256")
+        publish_index(config, client)
         return {
             "status": "ok",
             "backend": "local",
@@ -148,9 +146,7 @@ def sync_push_vault(
             rclient.copy_directory(thumb_dir, "thumbnails", transfers=transfers)
 
         mapped = map_rclone_drive_ids(repo, rclient)
-        sha_path.write_text(compute_sha256(config.db_path), encoding="utf-8")
-        rclient.upload_file(config.db_path, "index/vault.db")
-        rclient.upload_file(sha_path, "index/vault.db.sha256")
+        publish_index(config, rclient)
         return {
             "status": "ok",
             "backend": "rclone",
@@ -183,7 +179,5 @@ def sync_push_vault(
                 repo.update_storage_pack_drive_info(sp.id, fid, f"thumbnails/{zp.name}")
             mapped += 1
 
-    sha_path.write_text(compute_sha256(config.db_path), encoding="utf-8")
-    dclient.upload_file(config.db_path, name="vault.db", parent_id=index_folder)
-    dclient.upload_file(sha_path, name="vault.db.sha256", parent_id=index_folder)
+    publish_index(config, dclient, index_folder)
     return {"status": "ok", "backend": "api", "mapped_drive_ids": mapped}
