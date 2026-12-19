@@ -1,15 +1,18 @@
-"""Google Drive API client and On-Demand local cache resolver."""
+"""Google Drive API client with Exponential Backoff and On-Demand local cache resolver."""
 
 from __future__ import annotations
 
 import io
+import random
+import time
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol, TypeVar
 
 from gasset_vault.config import VaultConfig
 from gasset_vault.db.models import AssetRecord
 
 DRIVE_SCOPES = ["https://www.googleapis.com/auth/drive.file"]
+T = TypeVar("T")
 
 
 class DriveClientProtocol(Protocol):
@@ -17,8 +20,28 @@ class DriveClientProtocol(Protocol):
     def download_file(self, file_id: str, dest_path: Path) -> Path: ...
 
 
+def retry_with_backoff(
+    fn: Callable[[], T],
+    max_retries: int = 5,
+    base_delay: float = 1.0,
+    max_delay: float = 60.0,
+) -> T:
+    """Retry Google Drive API calls on 403/429/5xx using Exponential Backoff + Jitter."""
+    for attempt in range(max_retries + 1):
+        try:
+            return fn()
+        except Exception as exc:
+            status = getattr(getattr(exc, "resp", None), "status", None)
+            retryable = status in (403, 429, 500, 502, 503, 504)
+            if not retryable or attempt >= max_retries:
+                raise
+            delay = min(base_delay * (2**attempt) + random.uniform(0.0, 0.5), max_delay)
+            time.sleep(delay)
+    raise RuntimeError("Unreachable retry loop exit")
+
+
 class DriveStorage:
-    """Wrapper around Google Drive API v3 for On-Demand asset sync."""
+    """Wrapper around Google Drive API v3 for On-Demand asset and Storage Pack sync."""
 
     def __init__(self, config: VaultConfig) -> None:
         self.config = config
@@ -69,7 +92,9 @@ class DriveStorage:
         q = f"name = '{name}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false"
         if parent:
             q += f" and '{parent}' in parents"
-        res = service.files().list(q=q, fields="files(id, name)", pageSize=1).execute()
+        res = retry_with_backoff(
+            lambda: service.files().list(q=q, fields="files(id, name)", pageSize=1).execute()
+        )
         files = res.get("files", [])
         if files:
             return str(files[0]["id"])
@@ -80,7 +105,9 @@ class DriveStorage:
         }
         if parent:
             metadata["parents"] = [parent]
-        created = service.files().create(body=metadata, fields="id").execute()
+        created = retry_with_backoff(
+            lambda: service.files().create(body=metadata, fields="id").execute()
+        )
         return str(created["id"])
 
     def upload_file(self, local_path: Path, name: str | None = None, parent_id: str | None = None) -> str:
@@ -92,8 +119,14 @@ class DriveStorage:
         if parent:
             metadata["parents"] = [parent]
 
-        media = MediaFileUpload(str(local_path), resumable=True)
-        created = service.files().create(body=metadata, media_body=media, fields="id").execute()
+        media = MediaFileUpload(
+            str(local_path),
+            resumable=True,
+            chunksize=32 * 1024 * 1024,
+        )
+        created = retry_with_backoff(
+            lambda: service.files().create(body=metadata, media_body=media, fields="id").execute()
+        )
         return str(created["id"])
 
     def download_file(self, file_id: str, dest_path: Path) -> Path:
@@ -103,10 +136,10 @@ class DriveStorage:
         dest_path.parent.mkdir(parents=True, exist_ok=True)
         request = service.files().get_media(fileId=file_id)
         with io.FileIO(str(dest_path), "wb") as fh:
-            downloader = MediaIoBaseDownload(fh, request)
+            downloader = MediaIoBaseDownload(fh, request, chunksize=32 * 1024 * 1024)
             done = False
             while not done:
-                _, done = downloader.next_chunk()
+                _, done = retry_with_backoff(downloader.next_chunk)
         return dest_path
 
 

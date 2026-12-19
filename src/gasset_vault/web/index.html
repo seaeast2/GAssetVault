@@ -3,82 +3,401 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>GAssetVault - Game Asset Explorer</title>
+  <title>GAssetVault - Asset Explorer & Settings</title>
   <script type="module" src="https://unpkg.com/@google/model-viewer/dist/model-viewer.min.js"></script>
   <style>
     :root {
       --bg: #0f1117;
-      --panel: #181c26;
+      --panel: #171b24;
+      --panel-2: #1e2433;
       --border: #2a3142;
       --text: #e6edf3;
       --muted: #8b949e;
       --accent: #4f8cff;
+      --accent-hover: #6aa0ff;
+      --ok: #2ea043;
+      --warn: #d29922;
+      --err: #f85149;
     }
     * { box-sizing: border-box; }
     body {
-      margin: 0; font-family: system-ui, -apple-system, sans-serif;
-      background: var(--bg); color: var(--text);
+      margin: 0; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+      background: var(--bg); color: var(--text); font-size: 14px;
     }
     header {
-      padding: 16px 24px; border-bottom: 1px solid var(--border);
-      display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
-      background: var(--panel);
+      padding: 12px 20px; border-bottom: 1px solid var(--border);
+      display: flex; flex-wrap: wrap; gap: 14px; align-items: center;
+      background: var(--panel); position: sticky; top: 0; z-index: 20;
     }
-    header h1 { margin: 0; font-size: 18px; margin-right: auto; }
+    header h1 { margin: 0; font-size: 18px; letter-spacing: -0.02em; }
+    nav.tabs { display: flex; gap: 6px; margin-right: auto; }
+    nav.tabs button {
+      background: transparent; border: 1px solid transparent; color: var(--muted);
+      padding: 7px 14px; border-radius: 6px; cursor: pointer; font-weight: 600;
+    }
+    nav.tabs button:hover { color: var(--text); background: var(--panel-2); }
+    nav.tabs button.active {
+      color: var(--text); background: var(--panel-2); border-color: var(--border);
+    }
+    .status-pill {
+      font-size: 12px; color: var(--muted); background: var(--bg);
+      border: 1px solid var(--border); border-radius: 999px; padding: 5px 12px;
+    }
     input, select, button {
       background: var(--bg); color: var(--text);
       border: 1px solid var(--border); border-radius: 6px;
-      padding: 8px 12px; font-size: 14px;
+      padding: 8px 11px; font-size: 13px;
     }
-    button { background: var(--accent); border-color: var(--accent); cursor: pointer; font-weight: 600; }
-    main { display: grid; grid-template-columns: 1fr 360px; min-height: calc(100vh - 65px); }
+    button.primary {
+      background: var(--accent); border-color: var(--accent); color: #fff;
+      cursor: pointer; font-weight: 600;
+    }
+    button.primary:hover { background: var(--accent-hover); }
+    button.secondary {
+      background: var(--panel-2); border-color: var(--border); color: var(--text);
+      cursor: pointer; font-weight: 500;
+    }
+    button.secondary:hover { border-color: var(--accent); }
+    .tab-pane { display: none; }
+    .tab-pane.active { display: block; }
+
+    /* Browse Tab */
+    .browse-toolbar {
+      display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+      padding: 14px 20px; border-bottom: 1px solid var(--border); background: #131720;
+    }
+    .browse-layout {
+      display: grid; grid-template-columns: 1fr 370px;
+      min-height: calc(100vh - 118px);
+    }
     .grid {
-      padding: 20px; display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
-      gap: 16px; align-content: start;
+      padding: 18px; display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+      gap: 14px; align-content: start;
     }
     .card {
       background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
-      padding: 12px; cursor: pointer; transition: border-color 0.15s;
+      padding: 10px; cursor: pointer; transition: border-color 0.15s;
+      display: flex; flex-direction: column; gap: 6px;
     }
     .card:hover, .card.active { border-color: var(--accent); }
+    .thumb-wrap { position: relative; }
     .thumb {
-      width: 100%; height: 140px; object-fit: contain; background: #0b0d12;
+      width: 100%; height: 136px; object-fit: contain; background: #0b0d12;
       border-radius: 6px; display: flex; align-items: center; justify-content: center;
       color: var(--muted); font-size: 12px;
     }
-    .title { margin-top: 8px; font-weight: 600; font-size: 14px; word-break: break-all; }
-    .meta { margin-top: 4px; font-size: 12px; color: var(--muted); }
+    .badge {
+      position: absolute; top: 6px; right: 6px; font-size: 10px; font-weight: 700;
+      padding: 2px 6px; border-radius: 999px; background: rgba(15,17,23,0.85);
+      border: 1px solid var(--border); color: var(--muted);
+    }
+    .badge.cached { color: #7ee787; border-color: rgba(46,160,67,0.5); }
+    .badge.remote { color: #a5b4fc; border-color: rgba(79,140,255,0.45); }
+    .title { font-weight: 600; font-size: 13px; word-break: break-all; }
+    .meta { font-size: 11.5px; color: var(--muted); word-break: break-all; }
     aside {
       border-left: 1px solid var(--border); background: var(--panel);
-      padding: 20px; display: flex; flex-direction: column; gap: 12px;
+      padding: 18px; display: flex; flex-direction: column; gap: 12px;
     }
-    model-viewer { width: 100%; height: 260px; background: #0b0d12; border-radius: 8px; }
+    model-viewer { width: 100%; height: 240px; background: #0b0d12; border-radius: 8px; }
+    .kv-grid {
+      display: grid; grid-template-columns: 110px 1fr; gap: 6px 10px;
+      font-size: 12px; background: var(--bg); padding: 10px; border-radius: 6px;
+      border: 1px solid var(--border);
+    }
+    .kv-grid .k { color: var(--muted); }
     pre {
       background: var(--bg); padding: 10px; border-radius: 6px;
-      font-size: 12px; overflow: auto; max-height: 280px;
+      font-size: 11px; overflow: auto; max-height: 220px; border: 1px solid var(--border);
+      margin: 0;
+    }
+
+    /* Cache & Settings Containers */
+    .container { max-width: 1100px; margin: 0 auto; padding: 22px 20px; display: flex; flex-direction: column; gap: 18px; }
+    .kpi-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; }
+    .kpi-card, .section-card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px;
+    }
+    .kpi-label { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+    .kpi-val { font-size: 24px; font-weight: 700; }
+    .kpi-sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
+    .section-card h2 { margin: 0 0 12px 0; font-size: 15px; }
+    .toolbar-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; font-size: 12px; }
+    .tag {
+      display: inline-block; padding: 2px 7px; border-radius: 999px;
+      font-size: 11px; font-weight: 600; border: 1px solid var(--border);
+    }
+    .tag.protected { color: #7ee787; border-color: rgba(46,160,67,0.5); }
+    .tag.probation { color: #e3b341; border-color: rgba(210,153,34,0.5); }
+    .radio-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin-bottom: 14px; }
+    .radio-card {
+      border: 1px solid var(--border); border-radius: 8px; padding: 12px;
+      background: var(--bg); cursor: pointer; display: flex; gap: 10px; align-items: flex-start;
+    }
+    .radio-card.selected { border-color: var(--accent); background: rgba(79,140,255,0.08); }
+    .radio-card strong { display: block; font-size: 13px; margin-bottom: 2px; }
+    .radio-card span { font-size: 11.5px; color: var(--muted); }
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+    .field { display: flex; flex-direction: column; gap: 5px; }
+    .field label { font-size: 12px; color: var(--muted); }
+    .field input, .field select { width: 100%; }
+    .hint { font-size: 11.5px; color: var(--muted); }
+    .notice {
+      padding: 10px 12px; border-radius: 6px; font-size: 12.5px;
+      border: 1px solid var(--border); background: var(--bg); display: none;
+    }
+    .notice.ok { display: block; border-color: rgba(46,160,67,0.6); color: #7ee787; }
+    .notice.err { display: block; border-color: rgba(248,81,73,0.6); color: #ff7b72; }
+    .notice.warn { display: block; border-color: rgba(210,153,34,0.6); color: #e3b341; }
+    @media (max-width: 900px) {
+      .browse-layout { grid-template-columns: 1fr; }
+      aside { border-left: none; border-top: 1px solid var(--border); }
     }
   </style>
 </head>
 <body>
   <header>
     <h1>GAssetVault</h1>
-    <input id="query" type="text" placeholder="검색어 (예: floor, fridge, wood...)" style="min-width:260px" />
-    <select id="assetType">
-      <option value="">전체 타입</option>
-      <option value="3d">3D 모델</option>
-      <option value="texture">텍스처</option>
-      <option value="audio">오디오</option>
-    </select>
-    <button id="searchBtn">검색</button>
+    <nav class="tabs">
+      <button data-tab="browse" class="active">에셋 탐색</button>
+      <button data-tab="cache">캐시 관리</button>
+      <button data-tab="settings">설정 및 정보</button>
+    </nav>
+    <div id="headerPill" class="status-pill">연결 중...</div>
   </header>
-  <main>
-    <section class="grid" id="grid"></section>
-    <aside id="inspector">
-      <div style="color: var(--muted)">에셋을 선택하면 상세 정보와 미리보기가 표시됩니다.</div>
-    </aside>
-  </main>
+
+  <!-- Tab 1: Browse -->
+  <section id="tab-browse" class="tab-pane active">
+    <div class="browse-toolbar">
+      <input id="query" type="text" placeholder="검색어 (예: chair, floor, wood...)" style="min-width:260px; flex:1; max-width:420px" />
+      <select id="assetType">
+        <option value="">전체 타입</option>
+        <option value="3d">3D 모델</option>
+        <option value="texture">텍스처</option>
+        <option value="audio">오디오</option>
+      </select>
+      <button id="searchBtn" class="primary">검색</button>
+      <span id="searchCount" class="hint" style="margin-left:auto"></span>
+    </div>
+    <div class="browse-layout">
+      <div class="grid" id="grid"></div>
+      <aside id="inspector">
+        <div style="color: var(--muted)">에셋을 선택하면 미리보기, 공간 규격, 캐시 상태, 임포트 도구가 표시됩니다.</div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- Tab 2: Cache -->
+  <section id="tab-cache" class="tab-pane">
+    <div class="container">
+      <div class="kpi-row">
+        <div class="kpi-card">
+          <div class="kpi-label">캐시 히트율</div>
+          <div class="kpi-val" id="kpiHitRate">0%</div>
+          <div class="kpi-sub" id="kpiHitSub">Hit 0 / Miss 0</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">캐시된 Storage Pack</div>
+          <div class="kpi-val" id="kpiPacks">0 / 25</div>
+          <div class="kpi-sub" id="kpiPolicy">정책: weighted_slru</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">캐시 사용 용량</div>
+          <div class="kpi-val" id="kpiBytes">0 MiB</div>
+          <div class="kpi-sub" id="kpiMaxBytes">상한: 3.0 GiB</div>
+        </div>
+      </div>
+
+      <div class="section-card">
+        <div class="toolbar-row" style="margin-bottom:12px">
+          <h2 style="margin:0; margin-right:auto">캐시된 Storage Pack 목록</h2>
+          <button id="refreshCacheBtn" class="secondary">새로고침</button>
+          <button id="prewarmBtn" class="secondary">인기 팩 5개 프리워밍</button>
+          <button id="evictBtn" class="primary">정리(Evict)</button>
+        </div>
+        <div id="cacheNotice" class="notice" style="margin-bottom:10px"></div>
+        <div style="overflow-x:auto">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Pack Key</th>
+                <th>Tier</th>
+                <th>구역</th>
+                <th>크기</th>
+                <th>히트 수</th>
+                <th>서로 다른 에셋</th>
+                <th>감쇠 점수</th>
+                <th>고정</th>
+              </tr>
+            </thead>
+            <tbody id="cacheTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Tab 3: Settings -->
+  <section id="tab-settings" class="tab-pane">
+    <div class="container">
+      <div class="section-card">
+        <h2>저장소 백엔드 설정</h2>
+        <div class="radio-cards" id="backendCards">
+          <label class="radio-card" data-backend="local">
+            <input type="radio" name="storage_backend" value="local" />
+            <div>
+              <strong>로컬 HDD / NAS</strong>
+              <span>Google Drive 없이 내장·외장 HDD나 공유 폴더에 Storage Pack 보관</span>
+            </div>
+          </label>
+          <label class="radio-card" data-backend="rclone">
+            <input type="radio" name="storage_backend" value="rclone" />
+            <div>
+              <strong>Google Drive (rclone)</strong>
+              <span>대용량 고속 동기화 권장 (rclone OAuth 연동)</span>
+            </div>
+          </label>
+          <label class="radio-card" data-backend="api">
+            <input type="radio" name="storage_backend" value="api" />
+            <div>
+              <strong>Google Drive (OAuth API)</strong>
+              <span>Google Cloud credentials.json 직접 연동</span>
+            </div>
+          </label>
+        </div>
+
+        <div id="backendFieldsLocal" class="form-grid" style="display:none">
+          <div class="field" style="grid-column: 1 / -1">
+            <label>로컬 저장소 폴더 경로 (예: E:\GameAssetArchive 또는 /mnt/nas/GAssetVault)</label>
+            <input id="setLocalPath" type="text" placeholder="D:\GAssetArchive" />
+          </div>
+        </div>
+        <div id="backendFieldsRclone" class="form-grid" style="display:none">
+          <div class="field">
+            <label>rclone 리모트 경로</label>
+            <input id="setRcloneRemote" type="text" placeholder="gdrive:GAssetVault" />
+          </div>
+          <div class="field">
+            <label>rclone 실행 파일 경로 (비워두면 자동 감지)</label>
+            <input id="setRclonePath" type="text" placeholder="자동 감지" />
+          </div>
+        </div>
+        <div id="backendFieldsApi" class="form-grid" style="display:none">
+          <div class="field">
+            <label>OAuth credentials.json 경로</label>
+            <input id="setGoogleCreds" type="text" placeholder="C:\path\to\credentials.json" />
+          </div>
+          <div class="field">
+            <label>Google Drive 루트 폴더 ID (선택)</label>
+            <input id="setGoogleFolder" type="text" placeholder="폴더 ID" />
+          </div>
+        </div>
+
+        <div class="toolbar-row" style="margin-top:14px">
+          <button id="testStorageBtn" class="secondary">연결 테스트</button>
+          <button id="syncPushBtn" class="secondary">현재 저장소로 동기화(Push)</button>
+        </div>
+        <div id="storageNotice" class="notice" style="margin-top:10px"></div>
+      </div>
+
+      <div class="section-card">
+        <h2>캐시 및 도구 설정</h2>
+        <div class="form-grid">
+          <div class="field">
+            <label>최대 캐시 팩 수 (권장 20~30)</label>
+            <input id="setMaxPacks" type="number" min="1" max="500" />
+          </div>
+          <div class="field">
+            <label>최소 캐시 유지 수 (교체 목표)</label>
+            <input id="setMinPacks" type="number" min="1" max="500" />
+          </div>
+          <div class="field">
+            <label>캐시 최대 용량 (GiB)</label>
+            <input id="setMaxGiB" type="number" step="0.5" min="0.5" max="500" />
+          </div>
+          <div class="field">
+            <label>캐시 교체 정책</label>
+            <select id="setCachePolicy">
+              <option value="weighted_slru">Weighted SLRU (권장)</option>
+              <option value="lru">LRU (최근 사용)</option>
+              <option value="lfu">LFU (자주 사용)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>점수 반감기 (일)</label>
+            <input id="setHalfLife" type="number" step="1" min="1" max="365" />
+          </div>
+          <div class="field">
+            <label>기동 시 자동 프리워밍 (Top K)</label>
+            <input id="setPrefetchK" type="number" min="0" max="50" />
+          </div>
+          <div class="field">
+            <label>Blender 실행 파일 경로 (비워두면 자동 감지)</label>
+            <input id="setBlenderPath" type="text" placeholder="자동 감지" />
+          </div>
+          <div class="field">
+            <label>UnrealEditor-Cmd 경로 (선택)</label>
+            <input id="setUnrealPath" type="text" placeholder="선택 사항" />
+          </div>
+        </div>
+        <div class="toolbar-row" style="margin-top:16px">
+          <button id="saveSettingsBtn" class="primary">설정 저장</button>
+        </div>
+        <div id="settingsNotice" class="notice" style="margin-top:10px"></div>
+      </div>
+
+      <div class="section-card">
+        <h2>시스템 정보</h2>
+        <div class="kv-grid" id="sysInfoGrid"></div>
+      </div>
+    </div>
+  </section>
+
   <script>
+    const fmtBytes = (b) => {
+      if (b == null) return '-';
+      if (b >= 1024 ** 3) return `${(b / (1024 ** 3)).toFixed(2)} GiB`;
+      if (b >= 1024 ** 2) return `${(b / (1024 ** 2)).toFixed(1)} MiB`;
+      if (b >= 1024) return `${(b / 1024).toFixed(1)} KiB`;
+      return `${b} B`;
+    };
+
+    const showNotice = (el, msg, kind = 'ok') => {
+      el.className = `notice ${kind}`;
+      el.textContent = msg;
+    };
+
+    // ---- Tab Routing ----
+    const tabBtns = document.querySelectorAll('nav.tabs button');
+    function switchTab(name) {
+      if (!['browse', 'cache', 'settings'].includes(name)) name = 'browse';
+      tabBtns.forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+      document.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.id === `tab-${name}`));
+      if (location.hash !== `#${name}`) history.replaceState(null, '', `#${name}`);
+      if (name === 'cache') loadCacheStatus();
+      if (name === 'settings') loadSettings();
+    }
+    tabBtns.forEach(b => b.onclick = () => switchTab(b.dataset.tab));
+    window.addEventListener('hashchange', () => switchTab(location.hash.replace('#', '') || 'browse'));
+
+    // ---- Header Health Pill ----
+    async function refreshHealth() {
+      try {
+        const res = await fetch('/health');
+        const h = await res.json();
+        document.getElementById('headerPill').textContent =
+          `v${h.version} · ${h.asset_count.toLocaleString()} 에셋 · 저장소: ${h.storage_backend}`;
+      } catch {
+        document.getElementById('headerPill').textContent = '서버 오프라인';
+      }
+    }
+
+    // ---- Browse Tab ----
     const grid = document.getElementById('grid');
     const inspector = document.getElementById('inspector');
 
@@ -91,19 +410,30 @@
         body: JSON.stringify({ query, asset_type, limit: 60 })
       });
       const data = await res.json();
+      document.getElementById('searchCount').textContent = `${data.total}개 표시`;
       grid.innerHTML = '';
       for (const item of data.items) {
         const card = document.createElement('div');
         card.className = 'card';
         const hasThumb = Boolean(item.thumbnail_path);
+        const badge = item.is_cached
+          ? `<span class="badge cached">CACHED</span>`
+          : (item.pack_size_bytes ? `<span class="badge remote">${fmtBytes(item.pack_size_bytes)}</span>` : '');
         card.innerHTML = `
-          ${hasThumb
-            ? `<img class="thumb" src="/assets/${item.id}/thumbnail" alt="${item.name}" />`
-            : `<div class="thumb">${item.asset_type.toUpperCase()} (${item.ext})</div>`}
+          <div class="thumb-wrap">
+            ${badge}
+            ${hasThumb
+              ? `<img class="thumb" src="/assets/${item.id}/thumbnail" alt="${item.name}" loading="lazy" />`
+              : `<div class="thumb">${item.asset_type.toUpperCase()} (${item.ext})</div>`}
+          </div>
           <div class="title">${item.name}</div>
           <div class="meta">${item.pack_name} · ${item.ext}</div>
         `;
-        card.onclick = () => selectAsset(item);
+        card.onclick = () => {
+          document.querySelectorAll('.card.active').forEach(c => c.classList.remove('active'));
+          card.classList.add('active');
+          selectAsset(item);
+        };
         grid.appendChild(card);
       }
     }
@@ -117,16 +447,234 @@
       } else if (item.asset_type === 'audio') {
         preview = `<audio controls style="width:100%" src="/assets/${item.id}/file?prefer_glb=false"></audio>`;
       }
+      const bounds = item.bounds_meters ? item.bounds_meters.map(v => Number(v).toFixed(2)).join(' × ') + ' m' : '-';
       inspector.innerHTML = `
         <h3 style="margin:0">${item.name}</h3>
         <div class="meta">${item.relative_path}</div>
         ${preview}
-        <pre>${JSON.stringify(item, null, 2)}</pre>
+        <div class="kv-grid">
+          <div class="k">타입 / 포맷</div><div>${item.asset_type} / ${item.ext}</div>
+          <div class="k">크기 (m)</div><div>${bounds}</div>
+          <div class="k">피벗 / 배치</div><div>${item.pivot || '-'} / ${item.placement_type || '-'}</div>
+          <div class="k">Storage Pack</div><div>${item.storage_pack_id ?? '-'} (${fmtBytes(item.pack_size_bytes)})</div>
+          <div class="k">캐시 상태</div><div>${item.is_cached ? '로컬 캐시됨' : '원격 (요청 시 다운로드)'}</div>
+        </div>
+        <div class="field">
+          <label>빠른 임포트 (대상 프로젝트 폴더)</label>
+          <input id="impDir" type="text" placeholder="D:\\Works\\Rust\\REngine\\assets\\imported" />
+        </div>
+        <div class="toolbar-row">
+          <select id="impProfile" style="flex:1">
+            <option value="bevy">REngine (Bevy GLB)</option>
+            <option value="unity">Unity (FBX/원본)</option>
+            <option value="unreal">Unreal (scale×100)</option>
+          </select>
+          <button id="impBtn" class="primary">임포트</button>
+        </div>
+        <div id="impNotice" class="notice"></div>
+        <details>
+          <summary class="hint" style="cursor:pointer">전체 JSON 메타데이터</summary>
+          <pre>${JSON.stringify(item, null, 2)}</pre>
+        </details>
       `;
+      document.getElementById('impBtn').onclick = async () => {
+        const dir = document.getElementById('impDir').value.trim();
+        const notice = document.getElementById('impNotice');
+        if (!dir) { showNotice(notice, '대상 폴더 경로를 입력해 주세요.', 'err'); return; }
+        const res = await fetch('/import', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            asset_id: item.id,
+            target_dir: dir,
+            engine_profile: document.getElementById('impProfile').value
+          })
+        });
+        const body = await res.json();
+        if (!res.ok) showNotice(notice, body.detail || '임포트 실패', 'err');
+        else showNotice(notice, `완료: ${body.exported_file} (cache_hit=${body.cache_hit}, dl=${body.download_ms}ms, ext=${body.extract_ms}ms)`, 'ok');
+      };
     }
 
     document.getElementById('searchBtn').onclick = search;
     document.getElementById('query').addEventListener('keydown', (e) => { if (e.key === 'Enter') search(); });
+
+    // ---- Cache Tab ----
+    async function loadCacheStatus() {
+      const res = await fetch('/cache/status');
+      const d = await res.json();
+      document.getElementById('kpiHitRate').textContent = `${(d.hit_rate * 100).toFixed(1)}%`;
+      document.getElementById('kpiHitSub').textContent = `Hit ${d.hit_count} / Miss ${d.miss_count}`;
+      document.getElementById('kpiPacks').textContent = `${d.cached_pack_count} / ${d.max_packs}`;
+      document.getElementById('kpiPolicy').textContent = `정책: ${d.policy}`;
+      document.getElementById('kpiBytes').textContent = fmtBytes(d.cached_bytes);
+      document.getElementById('kpiMaxBytes').textContent = `상한: ${fmtBytes(d.max_bytes)}`;
+
+      const tbody = document.getElementById('cacheTableBody');
+      tbody.innerHTML = '';
+      if (!d.packs.length) {
+        tbody.innerHTML = `<tr><td colspan="9" style="color:var(--muted);text-align:center;padding:20px">현재 캐시된 Storage Pack이 없습니다.</td></tr>`;
+        return;
+      }
+      for (const p of d.packs) {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td>${p.storage_pack_id}</td>
+          <td style="font-family:monospace">${p.pack_key || '-'}</td>
+          <td>${p.tier || '-'}</td>
+          <td><span class="tag ${p.segment}">${p.segment}</span></td>
+          <td>${fmtBytes(p.cached_bytes)}</td>
+          <td>${p.access_count}</td>
+          <td>${p.distinct_assets_hit}</td>
+          <td>${p.decayed_score}</td>
+          <td><button class="secondary pin-btn">${p.is_pinned ? '고정 해제' : '고정(Pin)'}</button></td>
+        `;
+        tr.querySelector('.pin-btn').onclick = async () => {
+          const method = p.is_pinned ? 'DELETE' : 'POST';
+          await fetch(`/cache/packs/${p.storage_pack_id}/pin`, {
+            method,
+            headers: { 'Content-Type': 'application/json' },
+            body: method === 'POST' ? JSON.stringify({ reason: 'Web UI' }) : undefined
+          });
+          loadCacheStatus();
+        };
+        tbody.appendChild(tr);
+      }
+    }
+    document.getElementById('refreshCacheBtn').onclick = loadCacheStatus;
+    document.getElementById('evictBtn').onclick = async () => {
+      const res = await fetch('/cache/evict', { method: 'POST' });
+      const d = await res.json();
+      showNotice(document.getElementById('cacheNotice'), `정리 완료: ${d.evicted_pack_ids.length}개 제거 (${fmtBytes(d.freed_bytes)} 확보)`, 'ok');
+      loadCacheStatus();
+    };
+    document.getElementById('prewarmBtn').onclick = async () => {
+      const notice = document.getElementById('cacheNotice');
+      showNotice(notice, '인기 팩 프리워밍 중...', 'warn');
+      const res = await fetch('/cache/prewarm', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ top_k: 5 })
+      });
+      const d = await res.json();
+      showNotice(notice, `프리워밍 완료: ${d.results.length}개 처리`, 'ok');
+      loadCacheStatus();
+    };
+
+    // ---- Settings Tab ----
+    function updateBackendUI(val) {
+      document.querySelectorAll('.radio-card').forEach(c => {
+        const active = c.dataset.backend === val;
+        c.classList.toggle('selected', active);
+        c.querySelector('input').checked = active;
+      });
+      document.getElementById('backendFieldsLocal').style.display = val === 'local' ? 'grid' : 'none';
+      document.getElementById('backendFieldsRclone').style.display = val === 'rclone' ? 'grid' : 'none';
+      document.getElementById('backendFieldsApi').style.display = val === 'api' ? 'grid' : 'none';
+    }
+    document.querySelectorAll('.radio-card').forEach(c => {
+      c.onclick = () => updateBackendUI(c.dataset.backend);
+    });
+
+    function selectedBackend() {
+      const checked = document.querySelector('input[name="storage_backend"]:checked');
+      return checked ? checked.value : 'local';
+    }
+
+    async function loadSettings() {
+      const res = await fetch('/settings');
+      const { settings: s, system: sys } = await res.json();
+      updateBackendUI(s.storage_backend);
+      document.getElementById('setLocalPath').value = s.local_storage_path || '';
+      document.getElementById('setRcloneRemote').value = s.rclone_remote || '';
+      document.getElementById('setRclonePath').value = s.rclone_path || '';
+      document.getElementById('setGoogleCreds').value = s.google_credentials_path || '';
+      document.getElementById('setGoogleFolder').value = s.google_drive_root_folder_id || '';
+      document.getElementById('setMaxPacks').value = s.cache_max_packs;
+      document.getElementById('setMinPacks').value = s.cache_min_packs;
+      document.getElementById('setMaxGiB').value = (s.cache_max_bytes / (1024 ** 3)).toFixed(1);
+      document.getElementById('setCachePolicy').value = s.cache_policy;
+      document.getElementById('setHalfLife').value = s.cache_half_life_days;
+      document.getElementById('setPrefetchK').value = s.prefetch_top_k;
+      document.getElementById('setBlenderPath').value = s.blender_path || '';
+      document.getElementById('setUnrealPath').value = s.unreal_editor_cmd || '';
+
+      document.getElementById('sysInfoGrid').innerHTML = `
+        <div class="k">버전</div><div>${sys.version}</div>
+        <div class="k">데이터 폴더</div><div>${sys.data_dir}</div>
+        <div class="k">DB 크기</div><div>${fmtBytes(sys.db_bytes)}</div>
+        <div class="k">총 에셋 / Source / Pack</div><div>${sys.asset_count.toLocaleString()} / ${sys.source_pack_count} / ${sys.storage_pack_count}</div>
+        <div class="k">디스크 여유 공간</div><div>${fmtBytes(sys.disk_free_bytes)} / ${fmtBytes(sys.disk_total_bytes)}</div>
+        <div class="k">Blender 감지</div><div>${sys.blender_detected || '미감지'}</div>
+        <div class="k">rclone 감지</div><div>${sys.rclone_detected || '미감지'}</div>
+      `;
+    }
+
+    document.getElementById('saveSettingsBtn').onclick = async () => {
+      const payload = {
+        storage_backend: selectedBackend(),
+        local_storage_path: document.getElementById('setLocalPath').value.trim(),
+        rclone_remote: document.getElementById('setRcloneRemote').value.trim(),
+        rclone_path: document.getElementById('setRclonePath').value.trim(),
+        google_credentials_path: document.getElementById('setGoogleCreds').value.trim(),
+        google_drive_root_folder_id: document.getElementById('setGoogleFolder').value.trim(),
+        cache_max_packs: Number(document.getElementById('setMaxPacks').value),
+        cache_min_packs: Number(document.getElementById('setMinPacks').value),
+        cache_max_bytes: Math.round(Number(document.getElementById('setMaxGiB').value) * (1024 ** 3)),
+        cache_policy: document.getElementById('setCachePolicy').value,
+        cache_half_life_days: Number(document.getElementById('setHalfLife').value),
+        prefetch_top_k: Number(document.getElementById('setPrefetchK').value),
+        blender_path: document.getElementById('setBlenderPath').value.trim(),
+        unreal_editor_cmd: document.getElementById('setUnrealPath').value.trim(),
+      };
+      const res = await fetch('/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const body = await res.json();
+      const notice = document.getElementById('settingsNotice');
+      if (!res.ok) showNotice(notice, body.detail || '저장 실패', 'err');
+      else {
+        showNotice(
+          notice,
+          body.restart_required ? '설정이 저장되었습니다. (호스트/포트 변경은 재시작 후 적용)' : '설정이 저장되어 즉시 적용되었습니다.',
+          body.restart_required ? 'warn' : 'ok'
+        );
+        refreshHealth();
+        loadSettings();
+      }
+    };
+
+    document.getElementById('testStorageBtn').onclick = async () => {
+      const notice = document.getElementById('storageNotice');
+      showNotice(notice, '저장소 연결 확인 중...', 'warn');
+      const res = await fetch('/settings/test-storage', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          storage_backend: selectedBackend(),
+          local_storage_path: document.getElementById('setLocalPath').value.trim(),
+          rclone_remote: document.getElementById('setRcloneRemote').value.trim(),
+          rclone_path: document.getElementById('setRclonePath').value.trim(),
+        })
+      });
+      const d = await res.json();
+      const extra = d.free_bytes ? ` (여유 공간 ${fmtBytes(d.free_bytes)})` : '';
+      showNotice(notice, `${d.message}${extra}`, d.ok ? 'ok' : 'err');
+    };
+
+    document.getElementById('syncPushBtn').onclick = async () => {
+      const notice = document.getElementById('storageNotice');
+      showNotice(notice, '현재 저장소로 동기화 중... (대용량은 시간이 걸릴 수 있습니다)', 'warn');
+      const res = await fetch('/sync/push', { method: 'POST' });
+      const d = await res.json();
+      if (!res.ok) showNotice(notice, d.detail || '동기화 실패', 'err');
+      else showNotice(notice, `동기화 완료 (${d.backend}, 매핑된 팩: ${d.mapped_drive_ids}개)`, 'ok');
+    };
+
+    // Init
+    refreshHealth();
+    switchTab(location.hash.replace('#', '') || 'browse');
     search();
   </script>
 </body>

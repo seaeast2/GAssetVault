@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 from pydantic import BaseModel, Field
+
+StoragePackTier = Literal["runtime", "source", "thumbnails", "mixed"]
+StoragePackStatus = Literal["building", "sealed", "uploaded", "deprecated"]
+AssetVariant = Literal["glb", "orig", "thumbnail"]
+CacheSegment = Literal["probation", "protected"]
+CacheState = Literal["downloading", "cached", "evicting", "corrupt"]
 
 
 class PackRecord(BaseModel):
@@ -37,6 +43,13 @@ class AssetRecord(BaseModel):
     description: str = ""
     tags: list[str] = Field(default_factory=list)
     created_at: str | None = None
+    # Optional cache/pack enrichment fields populated on search/details queries
+    thumbnail_url: str | None = None
+    storage_pack_id: int | None = None
+    pack_size_bytes: int | None = None
+    is_cached: bool | None = None
+    estimated_download_bytes: int | None = None
+    access_count: int = 0
 
 
 class TextureBundleRecord(BaseModel):
@@ -45,6 +58,64 @@ class TextureBundleRecord(BaseModel):
     material_name: str
     base_dir: str
     maps: dict[str, str] = Field(default_factory=dict)
+
+
+class StoragePackRecord(BaseModel):
+    id: int | None = None
+    pack_key: str
+    tier: StoragePackTier
+    format: str = "zip"
+    target_bytes: int
+    actual_bytes: int = 0
+    file_count: int = 0
+    is_oversized: bool = False
+    sha256: str | None = None
+    drive_file_id: str | None = None
+    drive_path: str | None = None
+    source_pack_hint: str | None = None
+    status: StoragePackStatus = "building"
+    created_at: str | None = None
+    uploaded_at: str | None = None
+
+
+class AssetPackEntry(BaseModel):
+    asset_id: str
+    variant: AssetVariant
+    storage_pack_id: int
+    entry_path: str
+    uncompressed_size: int
+    compressed_size: int = 0
+    entry_crc32: int | None = None
+    byte_offset: int | None = None
+    sha256: str
+
+
+class PackCacheState(BaseModel):
+    storage_pack_id: int
+    local_path: str
+    cached_bytes: int
+    segment: CacheSegment = "probation"
+    state: CacheState = "cached"
+    access_count: int = 0
+    decayed_score: float = 0.0
+    distinct_assets_hit: int = 0
+    first_cached_at: str | None = None
+    last_accessed_at: str | None = None
+    last_verified_at: str | None = None
+    is_pinned: bool = False
+    pin_reason: str | None = None
+
+
+class AssetAccessLog(BaseModel):
+    id: int | None = None
+    asset_id: str
+    storage_pack_id: int | None = None
+    project_id: str | None = None
+    engine_profile: str | None = None
+    cache_hit: bool = False
+    download_ms: int = 0
+    extract_ms: int = 0
+    accessed_at: str | None = None
 
 
 class SearchQuery(BaseModel):

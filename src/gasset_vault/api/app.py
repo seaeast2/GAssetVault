@@ -1,7 +1,9 @@
-"""FastAPI application providing /search, /import, /ingest, /assets, and static Web UI."""
+"""FastAPI application providing /search, /import, /ingest, /cache, /settings, /sync, and Web UI."""
 
 from __future__ import annotations
 
+import shutil
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -10,12 +12,21 @@ from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field
 
 from gasset_vault import __version__
+from gasset_vault.cache.manager import InsufficientCacheSpaceError, PackCacheManager
 from gasset_vault.config import VaultConfig
-from gasset_vault.db.models import AssetRecord, PackRecord, SearchQuery
+from gasset_vault.db.models import AssetRecord, PackRecord, SearchQuery, StoragePackRecord
 from gasset_vault.db.repository import VaultRepository
-from gasset_vault.drive.storage import resolve_asset_file
-from gasset_vault.ingest.pipeline import ingest_source
-from gasset_vault.service import EngineProfile, ImportResult, import_asset_to_target
+from gasset_vault.drive.rclone import find_rclone_executable
+from gasset_vault.ingest.pipeline import _find_blender_executable, ingest_source
+from gasset_vault.pack.migrator import build_unpacked_assets
+from gasset_vault.resources import get_resource_path
+from gasset_vault.service import (
+    EngineProfile,
+    ImportResult,
+    import_asset_to_target,
+    resolve_asset_for_serving,
+)
+from gasset_vault.sync_service import sync_push_vault, test_storage_connection
 
 
 class SearchRequest(BaseModel):
@@ -37,6 +48,9 @@ class ImportRequest(BaseModel):
     target_dir: str
     engine_profile: EngineProfile = "bevy"
     filename: str | None = None
+    project_id: str | None = None
+    include_dependencies: bool = True
+    allow_download: bool = True
 
 
 class IngestRequest(BaseModel):
@@ -44,10 +58,49 @@ class IngestRequest(BaseModel):
     pack_name: str | None = None
 
 
-def create_app(config: VaultConfig | None = None) -> FastAPI:
-    cfg = config or VaultConfig()
+class PinRequest(BaseModel):
+    reason: str | None = None
+
+
+class PrewarmRequest(BaseModel):
+    top_k: int = Field(default=5, ge=0, le=100)
+    pack_ids: list[int] | None = None
+
+
+class TestStorageRequest(BaseModel):
+    storage_backend: str | None = None
+    local_storage_path: str | None = None
+    rclone_remote: str | None = None
+    rclone_path: str | None = None
+
+
+def _system_info(cfg: VaultConfig, repo: VaultRepository) -> dict[str, Any]:
+    disk = shutil.disk_usage(cfg.data_dir)
+    blender = _find_blender_executable(cfg.blender_path)
+    try:
+        rclone_exe = find_rclone_executable(cfg.rclone_path)
+    except FileNotFoundError:
+        rclone_exe = None
+    db_bytes = cfg.db_path.stat().st_size if cfg.db_path.exists() else 0
+    return {
+        "version": __version__,
+        "data_dir": str(cfg.data_dir),
+        "db_bytes": db_bytes,
+        "asset_count": repo.count_assets(),
+        "source_pack_count": len(repo.list_packs()),
+        "storage_pack_count": len(repo.list_storage_packs()),
+        "disk_free_bytes": disk.free,
+        "disk_total_bytes": disk.total,
+        "blender_detected": blender or "",
+        "rclone_detected": rclone_exe or "",
+    }
+
+
+def create_app(config: VaultConfig | None = None, cache_manager: PackCacheManager | None = None) -> FastAPI:
+    cfg = config or VaultConfig.load_with_settings()
     cfg.ensure_dirs()
     repo = VaultRepository(cfg.db_path)
+    cm = cache_manager or PackCacheManager(cfg, repo)
 
     app = FastAPI(
         title="GAssetVault API",
@@ -56,8 +109,16 @@ def create_app(config: VaultConfig | None = None) -> FastAPI:
     )
     app.state.config = cfg
     app.state.repo = repo
+    app.state.cache_manager = cm
 
-    web_index = Path(__file__).resolve().parents[1] / "web" / "index.html"
+    if cfg.prefetch_top_k > 0:
+        threading.Thread(
+            target=cm.prewarm,
+            kwargs={"top_k": cfg.prefetch_top_k},
+            daemon=True,
+        ).start()
+
+    web_index = get_resource_path("gasset_vault/web/index.html")
 
     @app.get("/", response_class=HTMLResponse)
     def web_ui() -> HTMLResponse:
@@ -70,13 +131,78 @@ def create_app(config: VaultConfig | None = None) -> FastAPI:
         return {
             "status": "ok",
             "version": __version__,
+            "storage_backend": cfg.effective_storage_backend,
             "asset_count": repo.count_assets(),
+            "storage_pack_count": len(repo.list_storage_packs()),
             "db_path": str(cfg.db_path),
         }
+
+    @app.get("/settings")
+    def get_settings() -> dict[str, Any]:
+        return {
+            "settings": cfg.public_dict(),
+            "system": _system_info(cfg, repo),
+        }
+
+    @app.put("/settings")
+    def update_settings(payload: dict[str, Any]) -> dict[str, Any]:
+        old_host, old_port = cfg.host, cfg.port
+        try:
+            cfg.save_settings(payload)
+            cm.update_config(cfg)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        restart_required = (cfg.host != old_host) or (cfg.port != old_port)
+        return {
+            "settings": cfg.public_dict(),
+            "system": _system_info(cfg, repo),
+            "restart_required": restart_required,
+        }
+
+    @app.post("/settings/test-storage")
+    def test_storage(req: TestStorageRequest) -> dict[str, Any]:
+        return test_storage_connection(
+            cfg,
+            backend=req.storage_backend,
+            local_storage_path=req.local_storage_path,
+            rclone_remote=req.rclone_remote,
+            rclone_path=req.rclone_path,
+        )
+
+    @app.post("/sync/push")
+    def sync_push() -> dict[str, Any]:
+        try:
+            return sync_push_vault(cfg, repo)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     @app.get("/packs", response_model=list[PackRecord])
     def list_packs() -> list[PackRecord]:
         return repo.list_packs()
+
+    @app.get("/storage-packs", response_model=list[StoragePackRecord])
+    def list_storage_packs(tier: str | None = None, status: str | None = None) -> list[StoragePackRecord]:
+        return repo.list_storage_packs(tier=tier, status=status)
+
+    @app.post("/packs/build")
+    def build_packs() -> dict[str, Any]:
+        summary = build_unpacked_assets(repo, cfg)
+        return {
+            "tier_mode": summary.tier_mode,
+            "total_packs": summary.total_packs,
+            "total_files_packed": summary.total_files_packed,
+            "total_deduplicated": summary.total_deduplicated,
+            "total_bytes": summary.total_bytes,
+            "by_tier": {
+                tier: {
+                    "packs_created": r.packs_created,
+                    "files_packed": r.total_files_packed,
+                    "deduplicated_entries": r.deduplicated_entries,
+                    "total_bytes": r.total_bytes,
+                }
+                for tier, r in summary.results.items()
+            },
+        }
 
     @app.post("/search", response_model=SearchResponse)
     def search_assets(req: SearchRequest) -> SearchResponse:
@@ -90,6 +216,7 @@ def create_app(config: VaultConfig | None = None) -> FastAPI:
                 offset=req.offset,
             )
         )
+        repo.enrich_assets_with_cache_info(items)
         return SearchResponse(total=len(items), items=items)
 
     @app.get("/assets/{asset_id}", response_model=AssetRecord)
@@ -97,6 +224,7 @@ def create_app(config: VaultConfig | None = None) -> FastAPI:
         asset = repo.get_asset(asset_id)
         if asset is None:
             raise HTTPException(status_code=404, detail=f"Asset not found: {asset_id}")
+        repo.enrich_assets_with_cache_info([asset])
         return asset
 
     @app.get("/assets/{asset_id}/thumbnail")
@@ -110,14 +238,23 @@ def create_app(config: VaultConfig | None = None) -> FastAPI:
         return FileResponse(thumb)
 
     @app.get("/assets/{asset_id}/file")
-    def get_asset_file(asset_id: str, prefer_glb: bool = True) -> FileResponse:
+    def get_asset_file(asset_id: str, prefer_glb: bool = True, allow_download: bool = True) -> FileResponse:
         asset = repo.get_asset(asset_id)
         if asset is None:
             raise HTTPException(status_code=404, detail="Asset not found")
         try:
-            path = resolve_asset_file(asset, cfg, prefer_glb=prefer_glb)
+            path = resolve_asset_for_serving(
+                asset,
+                repo,
+                cfg,
+                prefer_glb=prefer_glb,
+                allow_download=allow_download,
+                cache_manager=cm,
+            )
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except InsufficientCacheSpaceError as exc:
+            raise HTTPException(status_code=507, detail=str(exc)) from exc
         return FileResponse(path, filename=path.name)
 
     @app.post("/import", response_model=ImportResult)
@@ -130,11 +267,17 @@ def create_app(config: VaultConfig | None = None) -> FastAPI:
                 config=cfg,
                 engine_profile=req.engine_profile,
                 filename=req.filename,
+                project_id=req.project_id,
+                include_dependencies=req.include_dependencies,
+                allow_download=req.allow_download,
+                cache_manager=cm,
             )
         except LookupError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except InsufficientCacheSpaceError as exc:
+            raise HTTPException(status_code=507, detail=str(exc)) from exc
         except Exception as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
 
@@ -152,5 +295,41 @@ def create_app(config: VaultConfig | None = None) -> FastAPI:
             "texture_bundles_created": res.texture_bundles_created,
             "errors": res.errors,
         }
+
+    # ---- Cache management endpoints ----
+
+    @app.get("/cache/status")
+    def cache_status() -> dict[str, Any]:
+        return cm.get_status()
+
+    @app.post("/cache/packs/{storage_pack_id}/pin")
+    def pin_pack(storage_pack_id: int, req: PinRequest | None = None) -> dict[str, Any]:
+        reason = req.reason if req else None
+        ok = cm.pin_pack(storage_pack_id, reason=reason)
+        if not ok:
+            raise HTTPException(
+                status_code=404,
+                detail=f"StoragePack {storage_pack_id} is not currently cached locally.",
+            )
+        return {"storage_pack_id": storage_pack_id, "is_pinned": True, "reason": reason}
+
+    @app.delete("/cache/packs/{storage_pack_id}/pin")
+    def unpin_pack(storage_pack_id: int) -> dict[str, Any]:
+        ok = cm.unpin_pack(storage_pack_id)
+        if not ok:
+            raise HTTPException(
+                status_code=404,
+                detail=f"StoragePack {storage_pack_id} is not currently cached locally.",
+            )
+        return {"storage_pack_id": storage_pack_id, "is_pinned": False}
+
+    @app.post("/cache/evict")
+    def evict_cache() -> dict[str, Any]:
+        return cm.evict_if_needed()
+
+    @app.post("/cache/prewarm")
+    def prewarm_cache(req: PrewarmRequest) -> dict[str, Any]:
+        results = cm.prewarm(top_k=req.top_k, pack_ids=req.pack_ids)
+        return {"results": results}
 
     return app

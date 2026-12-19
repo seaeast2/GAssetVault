@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import uuid
@@ -19,7 +20,12 @@ from gasset_vault.ingest.metadata import (
     extract_image_metadata,
     generate_tags_from_path,
 )
-from gasset_vault.ingest.unpacker import classify_extension, unpack_source
+from gasset_vault.ingest.unpacker import (
+    classify_extension,
+    extract_unitypackage_material_textures,
+    unpack_source,
+)
+from gasset_vault.resources import get_resource_path
 
 
 @dataclass
@@ -32,16 +38,35 @@ class IngestResult:
     errors: list[str] = field(default_factory=list)
 
 
+def _find_blender_executable(blender_path: str | None) -> str | None:
+    if blender_path:
+        return blender_path
+    found = shutil.which("blender")
+    if found:
+        return found
+    candidates = [
+        Path(r"D:\Program Files (x86)\Steam\steamapps\common\Blender\blender.exe"),
+        Path(r"C:\Program Files (x86)\Steam\steamapps\common\Blender\blender.exe"),
+    ]
+    for root in [Path(r"C:\Program Files\Blender Foundation"), Path(r"D:\Program Files\Blender Foundation")]:
+        if root.exists():
+            candidates.extend(sorted(root.glob("Blender*/blender.exe"), reverse=True))
+    for cand in candidates:
+        if cand.exists():
+            return str(cand)
+    return None
+
+
 def _try_blender_convert(
     blender_path: str | None,
     input_path: Path,
     output_glb: Path,
     output_thumb: Path,
 ) -> bool:
-    exe = blender_path or shutil.which("blender")
+    exe = _find_blender_executable(blender_path)
     if not exe:
         return False
-    script_path = Path(__file__).resolve().parents[3] / "scripts" / "blender_convert.py"
+    script_path = get_resource_path("scripts/blender_convert.py")
     if not script_path.exists():
         return False
     cmd = [
@@ -58,6 +83,48 @@ def _try_blender_convert(
     return proc.returncode == 0 and output_glb.exists()
 
 
+def _run_blender_batch(
+    blender_path: str | None,
+    pack_dir: Path,
+    jobs: list[dict[str, str]],
+    cache_dir: Path,
+    material_textures: dict[str, str] | None = None,
+) -> None:
+    if not jobs:
+        return
+    exe = _find_blender_executable(blender_path)
+    if not exe:
+        return
+    script_path = get_resource_path("scripts/blender_convert.py")
+    if not script_path.exists():
+        return
+
+    manifest_dir = cache_dir / "manifests"
+    manifest_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = manifest_dir / f"{pack_dir.name}.json"
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "pack_dir": str(pack_dir),
+                "material_textures": material_textures or {},
+                "jobs": jobs,
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    cmd = [
+        exe,
+        "--background",
+        "--python",
+        str(script_path),
+        "--",
+        "--batch",
+        str(manifest_path),
+    ]
+    subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
+
+
 def ingest_source(
     source_path: Path,
     repo: VaultRepository,
@@ -71,6 +138,12 @@ def ingest_source(
     pack_dir = config.vault_dir / resolved_pack_name
 
     extracted_files, source_engine = unpack_source(resolved, pack_dir)
+    material_textures: dict[str, str] = {}
+    if source_engine == "unity" and resolved.suffix.lower() == ".unitypackage":
+        try:
+            material_textures = extract_unitypackage_material_textures(resolved)
+        except Exception:
+            material_textures = {}
     pack = repo.get_or_create_pack(
         name=resolved_pack_name,
         source_path=str(resolved),
@@ -81,6 +154,34 @@ def ingest_source(
     result = IngestResult(pack_name=resolved_pack_name, total_files=len(extracted_files))
     # Track PBR bundles by (base_dir, material_name) -> {role: relative_path}
     pbr_groups: dict[tuple[str, str], dict[str, str]] = {}
+
+    # Pre-scan 3D files needing Blender conversion and run Blender once per pack
+    blender_jobs: list[dict[str, str]] = []
+    blender_targets: dict[Path, tuple[Path, Path]] = {}
+    for file_path in extracted_files:
+        rel_path = file_path.relative_to(pack_dir).as_posix()
+        ext = file_path.suffix.lower().lstrip(".")
+        if classify_extension(ext) == "3d" and ext not in {"glb", "gltf"}:
+            asset_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{resolved_pack_name}:{rel_path}"))
+            candidate_glb = config.cache_dir / "glb" / f"{asset_id}.glb"
+            candidate_thumb = config.thumbnails_dir / f"{asset_id}.png"
+            blender_targets[file_path] = (candidate_glb, candidate_thumb)
+            if not candidate_glb.exists() or not candidate_thumb.exists():
+                blender_jobs.append(
+                    {
+                        "input": str(file_path),
+                        "output_glb": str(candidate_glb),
+                        "output_thumb": str(candidate_thumb),
+                    }
+                )
+
+    _run_blender_batch(
+        config.blender_path,
+        pack_dir,
+        blender_jobs,
+        config.cache_dir,
+        material_textures=material_textures,
+    )
 
     for file_path in extracted_files:
         try:
@@ -120,13 +221,12 @@ def ingest_source(
             elif asset_type == "3d":
                 if ext in {"glb", "gltf"}:
                     glb_path = file_path
-                else:
-                    candidate_glb = config.cache_dir / "glb" / f"{asset_id}.glb"
-                    candidate_thumb = config.thumbnails_dir / f"{asset_id}.png"
-                    if _try_blender_convert(config.blender_path, file_path, candidate_glb, candidate_thumb):
+                elif file_path in blender_targets:
+                    candidate_glb, candidate_thumb = blender_targets[file_path]
+                    if candidate_glb.exists():
                         glb_path = candidate_glb
-                        if candidate_thumb.exists():
-                            thumb_path = candidate_thumb
+                    if candidate_thumb.exists():
+                        thumb_path = candidate_thumb
 
                 parse_target = glb_path if (glb_path and glb_path.exists()) else file_path
                 metadata = extract_3d_metadata(parse_target, rel_path=rel_path)

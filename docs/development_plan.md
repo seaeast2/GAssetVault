@@ -1,5 +1,9 @@
 # GAssetVault 개발 계획서
 
+> **완료 여부:** 🟡 **부분 완료 (MVP · Phase 1~4 핵심 완료, REngine 실연동 및 Phase 5 고도화 예정)**
+> **최종 업데이트:** 2026-12-19
+> **후속 계획서:** [pack_storage_and_cache_plan.md](file:///d:/Works/Python/GAssetVault/docs/pack_storage_and_cache_plan.md) (완료), [ui_tray_and_local_storage_plan.md](file:///d:/Works/Python/GAssetVault/docs/ui_tray_and_local_storage_plan.md) (완료)
+
 > **프로젝트 개요:** Unity, Unreal 및 커스텀 엔진(`REngine` 등)에서 사용할 대용량 게임 에셋을 **Google Drive(5TB)**에 체계적으로 보관하고, **로컬 통합 인덱스 + 표준화(GLB) 파이프라인 + HTTP API / MCP 서버**를 통해 사람과 AI가 즉시 검색·미리보기·임포트할 수 있는 **독립형(Standalone) 에셋 관리 시스템**
 
 ---
@@ -132,31 +136,31 @@ GAssetVault/
 
 ## 6. 단계별 개발 로드맵
 
-### Phase 1: 프로젝트 초기화 & 로컬 인덱서 MVP
-- [ ] `uv` 기반 Python 프로젝트 세팅 (`pyproject.toml`, 기본 CLI 진입점)
-- [ ] SQLite DB 스키마 설계 및 구현 (`packs`, `assets`, `texture_bundles`, `tags`, FTS5 가상 테이블)
-- [ ] `.zip`, `.unitypackage`(tar.gz 경로 복원) 언패커 및 표준 포맷(`fbx`, `glb`, `gltf`, `obj`, `png`, `jpg`, `wav`, `ogg`, `mp3`) 필터링 스캐너 구현
-- [ ] SHA-256 중복 검사 및 PBR 텍스처 세트 자동 번들링 로직 구현
+### Phase 1: 프로젝트 초기화 & 로컬 인덱서 MVP — ✅ 완료
+- [x] `uv` 호환 Python 프로젝트 세팅 (`pyproject.toml`, 기본 CLI 진입점; 현재 PC는 `.venv` + `pip`으로 설치)
+- [x] SQLite DB 스키마 설계 및 구현 (`packs`, `assets`, `texture_bundles`, `assets_fts` FTS5 가상 테이블)
+- [x] `.zip`, `.unitypackage`(tar.gz 경로 복원) 언패커 및 표준 포맷(`fbx`, `glb`, `gltf`, `obj`, `png`, `jpg`, `jpeg`, `tga`, `wav`, `ogg`, `mp3`) 필터링 스캐너 구현
+- [x] SHA-256 중복 검사 및 PBR 텍스처 세트 자동 번들링 로직 구현
 
-### Phase 2: 3D 변환·정규화 & 미디어 메타데이터 파이프라인
-- [ ] Blender Headless 연동 스크립트 작성: FBX → GLB 변환 및 `1m, Y-up` 정규화
-- [ ] 바운딩 박스(`bounds_meters`), 피벗(`pivot`) 추출 및 `cm`/`m` 단위 오인 보정 휴리스틱 적용
-- [ ] 텍스처 연결 멀티뷰(2×2) 썸네일 자동 렌더링 구현
-- [ ] `Pillow`(이미지), `mutagen`(오디오) 메타데이터 추출기 연동
+### Phase 2: 3D 변환·정규화 & 미디어 메타데이터 파이프라인 — 🟡 대부분 완료
+- [x] Blender Headless 연동 스크립트 작성: FBX → GLB 변환 및 `1m, Y-up` 정규화 (Blender 5.3.1 팩 단위 `--batch` 검증 완료)
+- [x] 바운딩 박스(`bounds_meters`), 피벗(`pivot`) 추출 및 `cm`/`m` 단위 오인 보정 휴리스틱 적용
+- [ ] 텍스처 연결 멀티뷰(2×2) 썸네일 자동 렌더링 구현 *(현재 단일 뷰 3D 썸네일 + 누락 텍스처 재연결 완료, 2×2 멀티뷰는 고도화 예정)*
+- [x] `Pillow`(이미지), `mutagen`(오디오) 메타데이터 추출기 연동
 
-### Phase 3: Google Drive 5TB 연동 & On-Demand 캐시
-- [ ] Google Drive OAuth 인증 및 폴더/파일 업로드 모듈 구현
-- [ ] DB 내 Google Drive `file_id` 매핑 및 인덱스 DB·썸네일 백업 동기화
-- [ ] 로컬 캐시 디렉터리 관리 및 `file_id` 기반 On-Demand 다운로드 구현
+### Phase 3: Google Drive 5TB 연동 & On-Demand 캐시 — ✅ 완료
+- [x] Google Drive OAuth 인증 및 폴더/파일 업로드 모듈 구현 (`DriveStorage` + `rclone` 백엔드)
+- [x] DB 내 Google Drive `file_id` 매핑 및 인덱스 DB·썸네일 백업 동기화 (Storage Pack 46개 `file_id` 매핑 및 `index/vault.db` 업로드 완료)
+- [x] 로컬 캐시 디렉터리 관리 및 `file_id` 기반 On-Demand 다운로드 구현 (격리 E2E 검증 완료)
 
-### Phase 4: HTTP API + MCP 서버 & `REngine` 연동
-- [ ] FastAPI 백엔드 구현 (`GET /health`, `POST /search`, `POST /import`, 썸네일/파일 서빙)
-- [ ] `engine_profile` (`bevy`, `unity`, `unreal`) 분기 처리 구현
-- [ ] FastMCP 서버 구현 (`search_assets`, `import_asset` 도구 노출)
-- [ ] `REngine`(`D:\Works\Rust\REngine`) AI 에디터와 `http://127.0.0.1:7878` 연동 테스트
+### Phase 4: HTTP API + MCP 서버 & `REngine` 연동 — 🟡 대부분 완료
+- [x] FastAPI 백엔드 구현 (`GET /health`, `POST /search`, `POST /import`, 썸네일/파일 서빙, 캐시 관리 API)
+- [x] `engine_profile` (`bevy`, `unity`, `unreal`) 분기 처리 구현
+- [x] MCP 서버 구현 (`mcp` 2.x `MCPServer`: `search_assets`, `get_asset_details`, `import_asset`, `list_packs`, `get_cache_status`, `pin_pack`)
+- [ ] `REngine`(`D:\Works\Rust\REngine`) AI 에디터와 `http://127.0.0.1:7878` 실연동 테스트
 
-### Phase 5: AI 자동 태깅, 웹 3D 뷰어 & 언리얼/유니티 확장
+### Phase 5: AI 자동 태깅, 웹 3D 뷰어 & 언리얼/유니티 확장 — ⬜ 예정 (웹 뷰어 1차 완료)
 - [ ] Vision AI 기반 멀티뷰 썸네일 자동 태깅 및 설명 생성 파이프라인 구축
 - [ ] 로컬 벡터 DB(`sqlite-vec` 또는 `LanceDB`) 연동으로 자연어 의미 검색 지원
-- [ ] 브라우저 기반 경량 웹 3D 뷰어(`Three.js` / `<model-viewer>`) 추가
+- [x] 브라우저 기반 경량 웹 3D 뷰어(`<model-viewer>`) 1차 추가 *(캐시·설정 탭 및 트레이 확장은 [ui_tray_and_local_storage_plan.md](file:///d:/Works/Python/GAssetVault/docs/ui_tray_and_local_storage_plan.md)에서 진행)*
 - [ ] Unreal Engine Headless(`.uasset` → `GLB/PNG/WAV` Export) 배치 스크립트 및 Unity/Unreal 얇은 어댑터 구현
