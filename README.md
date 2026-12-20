@@ -163,7 +163,7 @@ Ubuntu x86_64에서 **사용자 설치판과 deb 중 한 가지**를 선택하�
 
 프로젝트 루트에서 **아래 두 방법 중 하나만** 실행하세요. 이미 빌드했다면 다시 빌드할 필요가 없습니다.
 
-**`./build_linux.sh`로 빌드한 경우**에는 일반 사용자 권한으로 설치합니다.
+**사용자 설치**는 일반 사용자 권한으로 실행합니다.
 
 ```bash
 ./dist/GAssetVault/install.sh
@@ -172,10 +172,10 @@ Ubuntu x86_64에서 **사용자 설치판과 deb 중 한 가지**를 선택하�
 
 새 터미널에서도 `gasset-vault` 명령을 사용하려면 셸 설정 파일(예: `~/.bashrc`)에 `export PATH="$HOME/.local/bin:$PATH"`를 추가하세요.
 
-**`./build_linux.sh --deb`로 빌드한 경우**에는 Ubuntu 패키지로 설치할 수 있습니다.
+**Ubuntu 패키지 설치**에는 같은 빌드에서 생성된 deb 파일을 사용합니다.
 
 ```bash
-sudo apt install ./dist/gasset-vault_0.0.3_amd64.deb
+sudo apt install ./dist/gasset-vault_$(cat dist/GAssetVault/VERSION)_amd64.deb
 gasset-vault desktop
 ```
 
@@ -229,12 +229,11 @@ systemctl --user status gasset-vault.service
 
 Linux x86_64에서 실행합니다. **Python을 미리 설치할 필요가 없습니다.** 빌드 스크립트는 64비트 Python 3.12를 우선 찾고, 3.11 이상 호환 버전도 사용합니다. Python이 없거나 32비트 버전만 있으면 64비트 Python 3.12를 `build/linux-tools/python/`에 자동으로 준비합니다. 다음 빌드에서도 이 설치를 재사용합니다.
 
-첫 빌드에는 인터넷 연결이 필요합니다. 필요한 경우 `curl` 또는 `wget`으로 고정 버전의 uv를 내려받아 SHA-256을 확인한 후 `build/linux-tools/`에서 실행합니다. 시스템 Python과 셸 설정은 변경하지 않습니다. 빌드에는 binutils, tar, gzip이 필요하며 deb를 만들려면 dpkg-deb도 필요합니다.
+첫 빌드에는 인터넷 연결이 필요합니다. 필요한 경우 `curl` 또는 `wget`으로 고정 버전의 uv를 내려받아 SHA-256을 확인한 후 `build/linux-tools/`에서 실행합니다. 시스템 Python과 셸 설정은 변경하지 않습니다. 빌드에는 binutils, tar, gzip, dpkg-deb가 필요합니다.
 
 ```bash
-./build_linux.sh               # 테스트, 번들 검증, tar.gz
-./build_linux.sh --deb         # deb까지 빌드
-scripts/linux/check_install.sh dist/GAssetVault-0.0.3-linux-x86_64.tar.gz
+./build_linux.sh               # 테스트, 번들 검증, tar.gz 및 deb 생성
+scripts/linux/check_install.sh dist/GAssetVault-$(cat dist/GAssetVault/VERSION)-linux-x86_64.tar.gz
 ```
 
 특정 Python을 사용하려면 `PYTHON=/경로/python3 ./build_linux.sh`로 지정하세요. 명시한 인터프리터가 64비트 Python 3.11 이상이 아니면 빌드를 중단합니다. 기존 가상환경의 Python 경로가 달라지면 이전 환경을 `build/previous-venv.*/`에 보존하고 새 환경을 만듭니다. 빌드 결과와 체크섬은 `dist/`에 생성됩니다. Ubuntu 24.04에서 로컬 검증했습니다. CI에서는 Ubuntu 22.04에서 빌드해 22.04와 24.04에서 각각 검증합니다. GNOME/KDE 트레이, 실제 NAS와 Google Drive는 별도 환경 검증이 필요합니다.

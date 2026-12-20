@@ -90,12 +90,8 @@ python scripts/linux/smoke.py "$bundle/gasset-vault-cli" "$version"
 cp scripts/linux/{install.sh,uninstall.sh,gasset-vault.desktop,gasset-vault.service} "$bundle/"
 echo "$version" > "$bundle/VERSION"
 tar -C dist -czf "dist/GAssetVault-$version-linux-x86_64.tar.gz" GAssetVault
-if [[ ${1:-} == --deb ]]; then
-    scripts/linux/build_deb.sh
-fi
+scripts/linux/build_deb.sh
 (
     cd dist
-    files=("GAssetVault-$version-linux-x86_64.tar.gz")
-    if [[ ${1:-} == --deb ]]; then files+=("gasset-vault_${version}_amd64.deb"); fi
-    sha256sum "${files[@]}" > SHA256SUMS
+    sha256sum "GAssetVault-$version-linux-x86_64.tar.gz" "gasset-vault_${version}_amd64.deb" > SHA256SUMS
 )
