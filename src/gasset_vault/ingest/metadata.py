@@ -83,6 +83,73 @@ def infer_placement_type(bounds_meters: list[float], name: str, rel_path: str) -
     return "floor_prop"
 
 
+_ANIM_PATH_KEYWORDS = (
+    "/animation/",
+    "/animations/",
+    "/anim/",
+    "/anims/",
+    "/locomotion/",
+    "/mocap/",
+    "/mixamo/",
+)
+
+
+def extract_glb_animation_metadata(file_path: Path) -> dict[str, Any]:
+    """Read animation clips, durations, skin/bone counts, and mesh presence from a GLB/GLTF via pygltflib."""
+    ext = file_path.suffix.lower().lstrip(".")
+    if ext not in {"glb", "gltf"} or not file_path.exists():
+        return {}
+    try:
+        from pygltflib import GLTF2
+
+        gltf = GLTF2().load(str(file_path))
+        has_mesh = bool(gltf.meshes)
+        animations = gltf.animations or []
+        skins = gltf.skins or []
+
+        animation_names = [a.name or f"clip_{i}" for i, a in enumerate(animations)]
+        max_duration = 0.0
+        accessors = gltf.accessors or []
+        for anim in animations:
+            for sampler in (anim.samplers or []):
+                idx = sampler.input
+                if idx is not None and 0 <= idx < len(accessors):
+                    acc = accessors[idx]
+                    if acc.max:
+                        max_duration = max(max_duration, float(acc.max[0]))
+
+        bone_count = sum(len(s.joints or []) for s in skins)
+        meta: dict[str, Any] = {
+            "has_mesh": has_mesh,
+            "animation_count": len(animations),
+            "skin_count": len(skins),
+            "bone_count": bone_count,
+        }
+        if animation_names:
+            meta["animation_names"] = animation_names[:20]
+        if max_duration > 0.0:
+            meta["duration_sec"] = round(max_duration, 3)
+        return meta
+    except Exception:
+        return {}
+
+
+def is_animation_asset(name: str, rel_path: str, anim_meta: dict[str, Any]) -> bool:
+    """Determine whether a 3D file should be classified as asset_type='animation'."""
+    norm = f"/{rel_path.replace(chr(92), '/').lower()}/"
+    has_anim_keyword = any(k in norm for k in _ANIM_PATH_KEYWORDS) or ("@" in name)
+    anim_count = int(anim_meta.get("animation_count", 0))
+    has_mesh = anim_meta.get("has_mesh")
+
+    # Pure animation clip (no mesh, has animation clips)
+    if anim_count > 0 and has_mesh is False:
+        return True
+    # Path/Unity '@' naming explicitly indicates an animation clip
+    if has_anim_keyword and (anim_count > 0 or has_mesh is not True):
+        return True
+    return False
+
+
 def extract_3d_metadata(file_path: Path, rel_path: str = "") -> dict[str, Any]:
     """Extract 3D bounds, vertex/face counts, and detect cm-vs-m unit heuristics."""
     meta: dict[str, Any] = {}

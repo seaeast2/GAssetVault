@@ -344,10 +344,13 @@ def main() -> None:
         material_textures = manifest.get("material_textures") or {}
         by_name, by_stem, color_candidates = _build_texture_indexes(pack_dir)
 
-        for job in manifest.get("jobs", []):
+        jobs = manifest.get("jobs", [])
+        total_jobs = len(jobs)
+        for idx, job in enumerate(jobs, start=1):
             inp = Path(job["input"]).resolve()
             out_glb = Path(job["output_glb"]).resolve()
             out_thumb = Path(job["output_thumb"]).resolve() if job.get("output_thumb") else None
+            print(f"[GAV_PROGRESS] {idx}/{total_jobs} {inp.name}", flush=True)
             try:
                 _process_one(
                     inp,
@@ -360,7 +363,7 @@ def main() -> None:
                     material_textures=material_textures,
                 )
             except Exception as exc:
-                print(f"[WARN] Failed {inp.name}: {exc}", file=sys.stderr)
+                print(f"[WARN] Failed {inp.name}: {exc}", file=sys.stderr, flush=True)
         return
 
     if len(args) < 2:

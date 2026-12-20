@@ -152,3 +152,44 @@ def test_mcp_server_registers_expected_tools(tmp_path: Path) -> None:
     mcp = create_mcp_server(cfg)
     tool_names = {t.name for t in mcp._tool_manager.list_tools()}
     assert {"search_assets", "get_asset_details", "import_asset", "list_packs"} <= tool_names
+
+
+def test_async_ingest_pipeline_progress(tmp_path: Path) -> None:
+    import time
+
+    src_dir = tmp_path / "bulk_src"
+    _create_sample_glb(src_dir / "Prop_A.glb")
+    _create_sample_glb(src_dir / "Prop_B.glb")
+
+    cfg = VaultConfig(data_dir=tmp_path / "vault_data")
+    app = create_app(cfg)
+    client = TestClient(app)
+
+    r_start = client.post(
+        "/ingest/pipeline/start",
+        json={"source_path": str(src_dir), "pack_name": "BulkPack", "auto_pack": False, "auto_sync": False},
+    )
+    assert r_start.status_code == 200
+    started = r_start.json()
+    job_id = started["job_id"]
+    assert started["status"] in {"running", "completed"}
+
+    r_latest = client.get("/ingest/jobs/latest")
+    assert r_latest.status_code == 200
+    assert r_latest.json()["job"]["job_id"] == job_id
+
+    deadline = time.time() + 10.0
+    job = started
+    while time.time() < deadline:
+        r_job = client.get(f"/ingest/jobs/{job_id}")
+        assert r_job.status_code == 200
+        job = r_job.json()
+        if job["status"] != "running":
+            break
+        time.sleep(0.05)
+
+    assert job["status"] == "completed"
+    assert job["percent"] == 100
+    assert job["added_assets"] == 2
+    assert job["result"]["ingest"]["added_assets"] == 2
+    assert job["result"]["ingest"]["total_files"] == 2

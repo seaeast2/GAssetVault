@@ -5,6 +5,8 @@ from __future__ import annotations
 import shutil
 import sys
 import threading
+import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -132,6 +134,178 @@ def create_app(config: VaultConfig | None = None, cache_manager: PackCacheManage
     app.state.repo = repo
     app.state.cache_manager = cm
 
+    jobs_lock = threading.Lock()
+    ingest_jobs: dict[str, dict[str, Any]] = {}
+    latest_job_id: list[str | None] = [None]
+
+    def _compute_percent(
+        phase: str,
+        pack_index: int,
+        pack_total: int,
+        file_index: int,
+        file_total: int,
+        auto_pack: bool,
+        auto_sync: bool,
+    ) -> int:
+        ingest_max = 100 - (10 if auto_pack else 0) - (5 if auto_sync else 0)
+        if phase == "done":
+            return 100
+        if phase == "sync":
+            return 97
+        if phase == "pack":
+            return min(99, ingest_max + 2)
+        if phase == "scan":
+            return 1
+        pt = max(1, pack_total)
+        pi = max(1, min(pack_index or 1, pt))
+        frac = (file_index / file_total) if file_total > 0 else 0.0
+        frac = max(0.0, min(1.0, frac))
+        if phase == "unpack":
+            sub = 0.05
+        elif phase == "blender":
+            sub = 0.10 + 0.55 * frac
+        elif phase == "index":
+            sub = 0.65 + 0.34 * frac
+        elif phase == "pack_done":
+            sub = 1.0
+        else:
+            sub = 0.0
+        overall = ((pi - 1) + sub) / pt
+        return max(1, min(ingest_max, int(round(overall * ingest_max))))
+
+    def _serialize_ingest_result(ing: Any) -> dict[str, Any]:
+        return {
+            "pack_name": ing.pack_name,
+            "total_files": ing.total_files,
+            "added_assets": ing.added_assets,
+            "deduplicated_assets": ing.deduplicated_assets,
+            "texture_bundles_created": ing.texture_bundles_created,
+            "errors": ing.errors,
+            "pack_results": ing.pack_results,
+        }
+
+    def _run_pipeline_job(job_id: str, req: IngestPipelineRequest) -> None:
+        src = Path(req.source_path)
+        prev_added_base = 0
+        prev_dedup_base = 0
+        last_pack_idx = 0
+
+        def _on_progress(ev: dict[str, Any]) -> None:
+            nonlocal prev_added_base, prev_dedup_base, last_pack_idx
+            with jobs_lock:
+                job = ingest_jobs.get(job_id)
+                if job is None:
+                    return
+                phase = str(ev.get("phase") or job["phase"])
+                pack_index = int(ev.get("pack_index", job["pack_index"]))
+                pack_total = int(ev.get("pack_total", job["pack_total"]))
+                file_index = int(ev.get("file_index", job["file_index"]))
+                file_total = int(ev.get("file_total", job["file_total"]))
+                if phase == "pack_done":
+                    if "added_assets" in ev:
+                        prev_added_base = int(ev["added_assets"])
+                        job["added_assets"] = prev_added_base
+                    if "deduplicated_assets" in ev:
+                        prev_dedup_base = int(ev["deduplicated_assets"])
+                        job["deduplicated_assets"] = prev_dedup_base
+                    if "errors_count" in ev:
+                        job["errors_count"] = int(ev["errors_count"])
+                    last_pack_idx = pack_index
+                elif phase == "index":
+                    if "pack_added" in ev:
+                        job["added_assets"] = prev_added_base + int(ev["pack_added"])
+                    if "pack_dedup" in ev:
+                        job["deduplicated_assets"] = prev_dedup_base + int(ev["pack_dedup"])
+                job["phase"] = phase
+                job["pack_index"] = pack_index
+                job["pack_total"] = pack_total
+                job["file_index"] = file_index
+                job["file_total"] = file_total
+                if "current_pack" in ev:
+                    job["current_pack"] = str(ev["current_pack"])
+                if "current_item" in ev:
+                    job["current_item"] = str(ev["current_item"])
+                if "message" in ev:
+                    job["message"] = str(ev["message"])
+                pct = _compute_percent(
+                    phase,
+                    pack_index,
+                    pack_total,
+                    file_index,
+                    file_total,
+                    req.auto_pack,
+                    req.auto_sync,
+                )
+                job["percent"] = max(int(job["percent"]), pct)
+                job["updated_at"] = time.time()
+
+        try:
+            ing = ingest_source_recursive(
+                src,
+                repo=repo,
+                config=cfg,
+                pack_name=req.pack_name,
+                progress_callback=_on_progress,
+            )
+            result: dict[str, Any] = {
+                "ingest": _serialize_ingest_result(ing),
+                "pack_build": None,
+                "sync_push": None,
+            }
+            with jobs_lock:
+                job = ingest_jobs[job_id]
+                job["added_assets"] = ing.added_assets
+                job["deduplicated_assets"] = ing.deduplicated_assets
+                job["errors_count"] = len(ing.errors)
+
+            if req.auto_pack:
+                _on_progress(
+                    {
+                        "phase": "pack",
+                        "current_item": "",
+                        "message": "Storage Pack 생성 중 (~100 MiB)...",
+                    }
+                )
+                summary = build_unpacked_assets(repo, cfg)
+                result["pack_build"] = {
+                    "total_packs": summary.total_packs,
+                    "total_files_packed": summary.total_files_packed,
+                    "total_deduplicated": summary.total_deduplicated,
+                    "total_bytes": summary.total_bytes,
+                }
+
+            if req.auto_sync:
+                _on_progress(
+                    {
+                        "phase": "sync",
+                        "current_item": "",
+                        "message": "원격/로컬 저장소로 동기화 중...",
+                    }
+                )
+                try:
+                    result["sync_push"] = sync_push_vault(cfg, repo)
+                except Exception as exc:
+                    result["sync_push"] = {"status": "error", "error": str(exc)}
+
+            with jobs_lock:
+                job = ingest_jobs[job_id]
+                job["status"] = "completed"
+                job["phase"] = "done"
+                job["percent"] = 100
+                job["message"] = "에셋 추가 완료"
+                job["result"] = result
+                job["finished_at"] = time.time()
+                job["updated_at"] = time.time()
+        except Exception as exc:
+            with jobs_lock:
+                job = ingest_jobs[job_id]
+                job["status"] = "error"
+                job["phase"] = "error"
+                job["error"] = str(exc)
+                job["message"] = f"오류: {exc}"
+                job["finished_at"] = time.time()
+                job["updated_at"] = time.time()
+
     if cfg.prefetch_top_k > 0:
         threading.Thread(
             target=cm.prewarm,
@@ -256,7 +430,7 @@ def create_app(config: VaultConfig | None = None, cache_manager: PackCacheManage
         thumb = Path(asset.thumbnail_path)
         if not thumb.exists():
             raise HTTPException(status_code=404, detail="Thumbnail file missing on disk")
-        return FileResponse(thumb)
+        return FileResponse(thumb, headers={"Cache-Control": "no-cache"})
 
     @app.get("/assets/{asset_id}/file")
     def get_asset_file(asset_id: str, prefer_glb: bool = True, allow_download: bool = True) -> FileResponse:
@@ -276,7 +450,7 @@ def create_app(config: VaultConfig | None = None, cache_manager: PackCacheManage
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except InsufficientCacheSpaceError as exc:
             raise HTTPException(status_code=507, detail=str(exc)) from exc
-        return FileResponse(path, filename=path.name)
+        return FileResponse(path, filename=path.name, headers={"Cache-Control": "no-cache"})
 
     @app.post("/import", response_model=ImportResult)
     def import_asset(req: ImportRequest) -> ImportResult:
@@ -354,6 +528,59 @@ def create_app(config: VaultConfig | None = None, cache_manager: PackCacheManage
                 "message": f"파일 선택 창을 열 수 없습니다. 경로를 직접 입력해 주세요. ({exc})",
             }
 
+    @app.post("/ingest/pipeline/start")
+    def start_ingest_pipeline(req: IngestPipelineRequest) -> dict[str, Any]:
+        src = Path(req.source_path)
+        if not src.exists():
+            raise HTTPException(status_code=404, detail=f"경로를 찾을 수 없습니다: {src}")
+
+        job_id = str(uuid.uuid4())
+        now = time.time()
+        job_state: dict[str, Any] = {
+            "job_id": job_id,
+            "status": "running",
+            "phase": "scan",
+            "percent": 1,
+            "message": "에셋 스캔 준비 중...",
+            "source_path": str(src),
+            "pack_index": 0,
+            "pack_total": 0,
+            "file_index": 0,
+            "file_total": 0,
+            "current_pack": "",
+            "current_item": "",
+            "added_assets": 0,
+            "deduplicated_assets": 0,
+            "errors_count": 0,
+            "result": None,
+            "error": None,
+            "started_at": now,
+            "updated_at": now,
+            "finished_at": None,
+        }
+        with jobs_lock:
+            ingest_jobs[job_id] = job_state
+            latest_job_id[0] = job_id
+
+        threading.Thread(target=_run_pipeline_job, args=(job_id, req), daemon=True).start()
+        return dict(job_state)
+
+    @app.get("/ingest/jobs/latest")
+    def get_latest_ingest_job() -> dict[str, Any]:
+        with jobs_lock:
+            jid = latest_job_id[0]
+            if not jid or jid not in ingest_jobs:
+                return {"job": None}
+            return {"job": dict(ingest_jobs[jid])}
+
+    @app.get("/ingest/jobs/{job_id}")
+    def get_ingest_job(job_id: str) -> dict[str, Any]:
+        with jobs_lock:
+            job = ingest_jobs.get(job_id)
+            if job is None:
+                raise HTTPException(status_code=404, detail=f"작업을 찾을 수 없습니다: {job_id}")
+            return dict(job)
+
     @app.post("/ingest/pipeline")
     def ingest_pipeline(req: IngestPipelineRequest) -> dict[str, Any]:
         src = Path(req.source_path)
@@ -362,15 +589,7 @@ def create_app(config: VaultConfig | None = None, cache_manager: PackCacheManage
 
         ing = ingest_source_recursive(src, repo=repo, config=cfg, pack_name=req.pack_name)
         result: dict[str, Any] = {
-            "ingest": {
-                "pack_name": ing.pack_name,
-                "total_files": ing.total_files,
-                "added_assets": ing.added_assets,
-                "deduplicated_assets": ing.deduplicated_assets,
-                "texture_bundles_created": ing.texture_bundles_created,
-                "errors": ing.errors,
-                "pack_results": ing.pack_results,
-            },
+            "ingest": _serialize_ingest_result(ing),
             "pack_build": None,
             "sync_push": None,
         }

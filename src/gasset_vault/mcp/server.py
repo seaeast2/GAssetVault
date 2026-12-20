@@ -29,7 +29,7 @@ def create_mcp_server(config: VaultConfig | None = None, cache_manager: PackCach
         pack_name: str | None = None,
         limit: int = 10,
     ) -> list[dict[str, Any]]:
-        """Search indexed game assets locally (returns description, bounds_meters, thumbnail_url, is_cached)."""
+        """Search indexed game assets locally (asset_type: '3d', 'animation', 'texture', 'audio')."""
         items = repo.search_assets(
             SearchQuery(
                 query=query,

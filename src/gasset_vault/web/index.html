@@ -153,6 +153,29 @@
     .notice.ok { display: block; border-color: rgba(46,160,67,0.6); color: #7ee787; }
     .notice.err { display: block; border-color: rgba(248,81,73,0.6); color: #ff7b72; }
     .notice.warn { display: block; border-color: rgba(210,153,34,0.6); color: #e3b341; }
+    .progress-box {
+      margin-top: 12px; padding: 12px 14px; border-radius: 8px;
+      border: 1px solid var(--border); background: var(--bg);
+      display: none; flex-direction: column; gap: 8px;
+    }
+    .progress-box.visible { display: flex; }
+    .progress-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 12.5px; }
+    .progress-pct { font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
+    .progress-track {
+      width: 100%; height: 10px; background: var(--panel-2); border-radius: 999px;
+      overflow: hidden; border: 1px solid var(--border);
+    }
+    .progress-fill {
+      height: 100%; width: 0%; border-radius: 999px;
+      background: linear-gradient(90deg, var(--accent), #6aa0ff);
+      transition: width 0.25s ease;
+    }
+    .progress-fill.done { background: var(--ok); }
+    .progress-fill.error { background: var(--err); }
+    .progress-meta {
+      display: flex; flex-wrap: wrap; gap: 8px 16px;
+      font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums;
+    }
     @media (max-width: 900px) {
       .browse-layout { grid-template-columns: 1fr; }
       aside { border-left: none; border-top: 1px solid var(--border); }
@@ -178,6 +201,7 @@
       <select id="assetType">
         <option value="">전체 타입</option>
         <option value="3d">3D 모델</option>
+        <option value="animation">애니메이션</option>
         <option value="texture">텍스처</option>
         <option value="audio">오디오</option>
       </select>
@@ -229,6 +253,20 @@
 
         <div class="toolbar-row">
           <button id="runAddPipelineBtn" type="button" class="primary">에셋 추가 및 자동 처리 시작</button>
+        </div>
+        <div id="addProgressBox" class="progress-box">
+          <div class="progress-head">
+            <span id="addProgressMsg">준비 중...</span>
+            <span id="addProgressPct" class="progress-pct">0%</span>
+          </div>
+          <div class="progress-track">
+            <div id="addProgressFill" class="progress-fill"></div>
+          </div>
+          <div class="progress-meta">
+            <span id="addProgressPack">팩: -</span>
+            <span id="addProgressFile">파일: -</span>
+            <span id="addProgressCounts">추가 0 / 중복 0</span>
+          </div>
         </div>
         <div id="addNotice" class="notice" style="margin-top:12px"></div>
         <pre id="addResultLog" style="display:none; margin-top:10px; max-height:240px"></pre>
@@ -463,6 +501,7 @@ gasset-vault sync push</pre>
       if (location.hash !== `#${name}`) history.replaceState(null, '', `#${name}`);
       if (name === 'cache') loadCacheStatus();
       if (name === 'settings') loadSettings();
+      if (name === 'add') resumeLatestAddJob();
     }
     tabBtns.forEach(b => b.onclick = () => switchTab(b.dataset.tab));
     window.addEventListener('hashchange', () => switchTab(location.hash.replace('#', '') || 'browse'));
@@ -522,14 +561,20 @@ gasset-vault sync push</pre>
 
     function selectAsset(item) {
       let preview = '';
-      if (item.asset_type === '3d' && (item.glb_path || item.ext === 'glb' || item.ext === 'gltf')) {
-        preview = `<model-viewer src="/assets/${item.id}/file?prefer_glb=true" camera-controls auto-rotate></model-viewer>`;
+      if ((item.asset_type === '3d' || item.asset_type === 'animation') && (item.glb_path || item.ext === 'glb' || item.ext === 'gltf')) {
+        const animAttrs = item.asset_type === 'animation' || (item.metadata && item.metadata.animation_count > 0) ? ' autoplay' : '';
+        preview = `<model-viewer src="/assets/${item.id}/file?prefer_glb=true" camera-controls auto-rotate${animAttrs} environment-image="neutral" exposure="0.9" shadow-intensity="0.4"></model-viewer>`;
       } else if (item.asset_type === 'texture') {
         preview = `<img class="thumb" style="height:220px" src="/assets/${item.id}/file?prefer_glb=false" />`;
       } else if (item.asset_type === 'audio') {
         preview = `<audio controls style="width:100%" src="/assets/${item.id}/file?prefer_glb=false"></audio>`;
       }
       const bounds = item.bounds_meters ? item.bounds_meters.map(v => Number(v).toFixed(2)).join(' × ') + ' m' : '-';
+      const md = item.metadata || {};
+      const animRows = (md.animation_count > 0)
+        ? `<div class="k">애니메이션</div><div>${md.animation_count}개 클립${md.duration_sec ? ` · ${md.duration_sec}s` : ''}${md.bone_count ? ` · ${md.bone_count} bones` : ''}</div>
+           ${md.animation_names ? `<div class="k">클립 이름</div><div>${md.animation_names.slice(0, 5).join(', ')}</div>` : ''}`
+        : '';
       inspector.innerHTML = `
         <h3 style="margin:0">${item.name}</h3>
         <div class="meta">${item.relative_path}</div>
@@ -538,6 +583,7 @@ gasset-vault sync push</pre>
           <div class="k">타입 / 포맷</div><div>${item.asset_type} / ${item.ext}</div>
           <div class="k">크기 (m)</div><div>${bounds}</div>
           <div class="k">피벗 / 배치</div><div>${item.pivot || '-'} / ${item.placement_type || '-'}</div>
+          ${animRows}
           <div class="k">Storage Pack</div><div>${item.storage_pack_id ?? '-'} (${fmtBytes(item.pack_size_bytes)})</div>
           <div class="k">캐시 상태</div><div>${item.is_cached ? '로컬 캐시됨' : '원격 (요청 시 다운로드)'}</div>
         </div>
@@ -605,6 +651,130 @@ gasset-vault sync push</pre>
     document.getElementById('browseFileBtn').onclick = () => browsePath('file');
     document.getElementById('browseFolderBtn').onclick = () => browsePath('folder');
 
+    let addPollTimer = null;
+    const _PHASE_LABELS = {
+      scan: '스캔',
+      unpack: '압축 해제',
+      blender: 'Blender 변환',
+      index: 'DB 인덱싱',
+      pack_done: '팩 완료',
+      pack: 'Storage Pack 생성',
+      sync: '저장소 동기화',
+      done: '완료',
+      error: '오류',
+    };
+
+    function renderAddProgress(job) {
+      const box = document.getElementById('addProgressBox');
+      const fill = document.getElementById('addProgressFill');
+      const pctEl = document.getElementById('addProgressPct');
+      const msgEl = document.getElementById('addProgressMsg');
+      const packEl = document.getElementById('addProgressPack');
+      const fileEl = document.getElementById('addProgressFile');
+      const countsEl = document.getElementById('addProgressCounts');
+
+      box.classList.add('visible');
+      const pct = Math.max(0, Math.min(100, Number(job.percent || 0)));
+      fill.style.width = `${pct}%`;
+      fill.className = 'progress-fill' + (job.status === 'completed' ? ' done' : (job.status === 'error' ? ' error' : ''));
+      pctEl.textContent = `${pct}%`;
+      const phaseLabel = _PHASE_LABELS[job.phase] || job.phase || '';
+      msgEl.textContent = phaseLabel ? `[${phaseLabel}] ${job.message || ''}` : (job.message || '처리 중...');
+
+      if (job.pack_total > 0) {
+        const pname = job.current_pack ? ` (${job.current_pack})` : '';
+        packEl.textContent = `팩: ${job.pack_index} / ${job.pack_total}${pname}`;
+      } else {
+        packEl.textContent = job.current_pack ? `팩: ${job.current_pack}` : '팩: 확인 중';
+      }
+      if (job.file_total > 0) {
+        const fname = job.current_item ? ` (${job.current_item})` : '';
+        fileEl.textContent = `항목: ${job.file_index} / ${job.file_total}${fname}`;
+      } else {
+        fileEl.textContent = job.current_item ? `항목: ${job.current_item}` : '항목: -';
+      }
+      const errTxt = job.errors_count > 0 ? ` / 오류 ${job.errors_count}` : '';
+      countsEl.textContent = `추가 ${job.added_assets || 0} / 중복 ${job.deduplicated_assets || 0}${errTxt}`;
+    }
+
+    function finishAddJobUI(job) {
+      const btn = document.getElementById('runAddPipelineBtn');
+      const notice = document.getElementById('addNotice');
+      const logEl = document.getElementById('addResultLog');
+      btn.disabled = false;
+      renderAddProgress(job);
+
+      if (job.status === 'error') {
+        showNotice(notice, job.error || job.message || '에셋 추가 실패', 'err');
+        return;
+      }
+      const d = job.result;
+      if (!d) return;
+      logEl.textContent = JSON.stringify(d, null, 2);
+      logEl.style.display = 'block';
+
+      const ing = d.ingest;
+      const packCountMsg = (ing.pack_results && ing.pack_results.length > 0)
+        ? ` (${ing.pack_results.length}개 아카이브/팩)`
+        : '';
+      const packMsg = d.pack_build ? ` · Pack 생성 ${d.pack_build.total_packs}개` : '';
+      const syncMsg = d.sync_push
+        ? (d.sync_push.status === 'ok' ? ` · 동기화 완료(${d.sync_push.backend})` : ` · 동기화 실패`)
+        : '';
+      const hasErr = (ing.errors && ing.errors.length > 0) || (d.sync_push && d.sync_push.status === 'error');
+      showNotice(
+        notice,
+        `완료: ${ing.pack_name}${packCountMsg} — 추가 ${ing.added_assets}개 / 중복 ${ing.deduplicated_assets}개${packMsg}${syncMsg}`,
+        hasErr ? 'warn' : 'ok'
+      );
+      refreshHealth();
+      search();
+    }
+
+    function startAddJobPolling(jobId) {
+      if (addPollTimer) { clearInterval(addPollTimer); addPollTimer = null; }
+      const notice = document.getElementById('addNotice');
+      const btn = document.getElementById('runAddPipelineBtn');
+      btn.disabled = true;
+
+      const pollOnce = async () => {
+        try {
+          const res = await fetch(`/ingest/jobs/${jobId}`);
+          if (!res.ok) {
+            clearInterval(addPollTimer);
+            addPollTimer = null;
+            btn.disabled = false;
+            return;
+          }
+          const job = await res.json();
+          if (job.status === 'running') {
+            renderAddProgress(job);
+          } else {
+            clearInterval(addPollTimer);
+            addPollTimer = null;
+            finishAddJobUI(job);
+          }
+        } catch (e) {
+          showNotice(notice, `진행 상태 조회 실패: ${e}`, 'warn');
+        }
+      };
+
+      pollOnce();
+      addPollTimer = setInterval(pollOnce, 450);
+    }
+
+    async function resumeLatestAddJob() {
+      try {
+        const res = await fetch('/ingest/jobs/latest');
+        if (!res.ok) return;
+        const { job } = await res.json();
+        if (job && job.status === 'running') {
+          renderAddProgress(job);
+          startAddJobPolling(job.job_id);
+        }
+      } catch {}
+    }
+
     document.getElementById('runAddPipelineBtn').onclick = async () => {
       const src = document.getElementById('addSourcePath').value.trim();
       const packName = document.getElementById('addPackName').value.trim() || null;
@@ -621,10 +791,10 @@ gasset-vault sync push</pre>
       const btn = document.getElementById('runAddPipelineBtn');
       btn.disabled = true;
       logEl.style.display = 'none';
-      showNotice(notice, '에셋 인제스트 및 자동 처리 중입니다. (대용량 팩은 수 분 걸릴 수 있습니다)...', 'warn');
+      notice.className = 'notice';
 
       try {
-        const res = await fetch('/ingest/pipeline', {
+        const res = await fetch('/ingest/pipeline/start', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -635,31 +805,15 @@ gasset-vault sync push</pre>
           })
         });
         const d = await res.json();
-        logEl.textContent = JSON.stringify(d, null, 2);
-        logEl.style.display = 'block';
         if (!res.ok) {
-          showNotice(notice, d.detail || '에셋 추가 실패', 'err');
-        } else {
-          const ing = d.ingest;
-          const packCountMsg = (ing.pack_results && ing.pack_results.length > 0)
-            ? ` (${ing.pack_results.length}개 아카이브/팩)`
-            : '';
-          const packMsg = d.pack_build ? ` · Pack 생성 ${d.pack_build.total_packs}개` : '';
-          const syncMsg = d.sync_push
-            ? (d.sync_push.status === 'ok' ? ` · 동기화 완료(${d.sync_push.backend})` : ` · 동기화 실패`)
-            : '';
-          const hasErr = (ing.errors && ing.errors.length > 0) || (d.sync_push && d.sync_push.status === 'error');
-          showNotice(
-            notice,
-            `완료: ${ing.pack_name}${packCountMsg} — 추가 ${ing.added_assets}개 / 중복 ${ing.deduplicated_assets}개${packMsg}${syncMsg}`,
-            hasErr ? 'warn' : 'ok'
-          );
-          refreshHealth();
-          search();
+          showNotice(notice, d.detail || '에셋 추가 시작 실패', 'err');
+          btn.disabled = false;
+          return;
         }
+        renderAddProgress(d);
+        startAddJobPolling(d.job_id);
       } catch (e) {
         showNotice(notice, `요청 실패: ${e}`, 'err');
-      } finally {
         btn.disabled = false;
       }
     };

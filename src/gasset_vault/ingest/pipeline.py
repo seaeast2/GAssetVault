@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from gasset_vault.config import VaultConfig
 from gasset_vault.db.models import AssetRecord, TextureBundleRecord
@@ -17,8 +20,10 @@ from gasset_vault.ingest.metadata import (
     detect_pbr_role,
     extract_3d_metadata,
     extract_audio_metadata,
+    extract_glb_animation_metadata,
     extract_image_metadata,
     generate_tags_from_path,
+    is_animation_asset,
 )
 from gasset_vault.ingest.unpacker import (
     classify_extension,
@@ -84,12 +89,25 @@ def _try_blender_convert(
     return proc.returncode == 0 and output_glb.exists()
 
 
+_BLENDER_PROGRESS_RE = re.compile(r"\[GAV_PROGRESS\]\s+(\d+)/(\d+)\s+(.*)")
+
+
+def _emit(cb: Callable[[dict[str, Any]], None] | None, **event: Any) -> None:
+    if cb is not None:
+        try:
+            cb(event)
+        except Exception:
+            pass
+
+
 def _run_blender_batch(
     blender_path: str | None,
     pack_dir: Path,
     jobs: list[dict[str, str]],
     cache_dir: Path,
     material_textures: dict[str, str] | None = None,
+    progress_callback: Callable[[dict[str, Any]], None] | None = None,
+    pack_name: str = "",
 ) -> None:
     if not jobs:
         return
@@ -123,7 +141,45 @@ def _run_blender_batch(
         "--batch",
         str(manifest_path),
     ]
-    subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
+    _emit(
+        progress_callback,
+        phase="blender",
+        current_pack=pack_name or pack_dir.name,
+        file_index=0,
+        file_total=len(jobs),
+        current_item="",
+        message=f"Blender 변환 준비 중 ({len(jobs)}개)...",
+    )
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
+    )
+    try:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            m = _BLENDER_PROGRESS_RE.search(line)
+            if m:
+                idx = int(m.group(1))
+                total = int(m.group(2))
+                name = m.group(3).strip()
+                _emit(
+                    progress_callback,
+                    phase="blender",
+                    current_pack=pack_name or pack_dir.name,
+                    file_index=idx,
+                    file_total=total,
+                    current_item=name,
+                    message=f"Blender GLB 변환 ({idx}/{total}): {name}",
+                )
+        proc.wait(timeout=1800)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
 
 
 def ingest_source(
@@ -131,6 +187,7 @@ def ingest_source(
     repo: VaultRepository,
     config: VaultConfig,
     pack_name: str | None = None,
+    progress_callback: Callable[[dict[str, Any]], None] | None = None,
 ) -> IngestResult:
     """Ingest a .zip, .unitypackage, directory, or single file into the Asset Vault."""
     config.ensure_dirs()
@@ -138,6 +195,15 @@ def ingest_source(
     resolved_pack_name = pack_name or resolved.stem
     pack_dir = config.vault_dir / resolved_pack_name
 
+    _emit(
+        progress_callback,
+        phase="unpack",
+        current_pack=resolved_pack_name,
+        file_index=0,
+        file_total=0,
+        current_item=resolved.name,
+        message=f"압축 해제 / 파일 스캔 중: {resolved_pack_name}",
+    )
     extracted_files, source_engine = unpack_source(resolved, pack_dir)
     material_textures: dict[str, str] = {}
     if source_engine == "unity" and resolved.suffix.lower() == ".unitypackage":
@@ -182,9 +248,22 @@ def ingest_source(
         blender_jobs,
         config.cache_dir,
         material_textures=material_textures,
+        progress_callback=progress_callback,
+        pack_name=resolved_pack_name,
     )
 
-    for file_path in extracted_files:
+    total_extracted = len(extracted_files)
+    _emit(
+        progress_callback,
+        phase="index",
+        current_pack=resolved_pack_name,
+        file_index=0,
+        file_total=total_extracted,
+        current_item="",
+        message=f"메타데이터 추출 및 DB 등록 중 (0/{total_extracted})",
+    )
+
+    for idx, file_path in enumerate(extracted_files, start=1):
         try:
             rel_path = file_path.relative_to(pack_dir).as_posix()
             ext = file_path.suffix.lower().lstrip(".")
@@ -194,6 +273,18 @@ def ingest_source(
             existing = repo.find_by_sha256(sha256)
             if existing is not None and existing.pack_id == pack.id and existing.relative_path == rel_path:
                 result.deduplicated_assets += 1
+                if idx == total_extracted or idx % 5 == 0 or total_extracted <= 20:
+                    _emit(
+                        progress_callback,
+                        phase="index",
+                        current_pack=resolved_pack_name,
+                        file_index=idx,
+                        file_total=total_extracted,
+                        current_item=file_path.name,
+                        pack_added=result.added_assets,
+                        pack_dedup=result.deduplicated_assets,
+                        message=f"인덱싱 ({idx}/{total_extracted}): {file_path.name}",
+                    )
                 continue
             if existing is not None and existing.pack_id != pack.id:
                 result.deduplicated_assets += 1
@@ -231,6 +322,11 @@ def ingest_source(
 
                 parse_target = glb_path if (glb_path and glb_path.exists()) else file_path
                 metadata = extract_3d_metadata(parse_target, rel_path=rel_path)
+                anim_meta = extract_glb_animation_metadata(parse_target)
+                if anim_meta:
+                    metadata.update(anim_meta)
+                if is_animation_asset(file_path.stem, rel_path, anim_meta):
+                    asset_type = "animation"
                 bounds_meters = metadata.get("bounds_meters")  # type: ignore[assignment]
                 source_unit = str(metadata.get("source_unit", "m"))
                 pivot = str(metadata.get("pivot", "bottom_center"))
@@ -259,6 +355,18 @@ def ingest_source(
             )
             repo.upsert_asset(record)
             result.added_assets += 1
+            if idx == total_extracted or idx % 5 == 0 or total_extracted <= 20:
+                _emit(
+                    progress_callback,
+                    phase="index",
+                    current_pack=resolved_pack_name,
+                    file_index=idx,
+                    file_total=total_extracted,
+                    current_item=file_path.name,
+                    pack_added=result.added_assets,
+                    pack_dedup=result.deduplicated_assets,
+                    message=f"인덱싱 ({idx}/{total_extracted}): {file_path.name}",
+                )
         except Exception as exc:
             result.errors.append(f"{file_path.name}: {exc}")
 
@@ -282,22 +390,75 @@ def ingest_source_recursive(
     repo: VaultRepository,
     config: VaultConfig,
     pack_name: str | None = None,
+    progress_callback: Callable[[dict[str, Any]], None] | None = None,
 ) -> IngestResult:
     """Ingest a file, directory of loose assets, or directory containing nested .unitypackage/.zip archives."""
     resolved = source_path.resolve()
     if not resolved.is_dir():
-        return ingest_source(resolved, repo=repo, config=config, pack_name=pack_name)
+        _emit(
+            progress_callback,
+            phase="scan",
+            pack_index=1,
+            pack_total=1,
+            current_pack=pack_name or resolved.stem,
+            message=f"단일 파일 처리 준비: {resolved.name}",
+        )
+        return ingest_source(
+            resolved,
+            repo=repo,
+            config=config,
+            pack_name=pack_name,
+            progress_callback=progress_callback,
+        )
 
     archives = sorted(
         p for p in resolved.rglob("*") if p.is_file() and p.suffix.lower() in {".unitypackage", ".zip"}
     )
     if not archives:
-        return ingest_source(resolved, repo=repo, config=config, pack_name=pack_name)
+        _emit(
+            progress_callback,
+            phase="scan",
+            pack_index=1,
+            pack_total=1,
+            current_pack=pack_name or resolved.name,
+            message=f"폴더 처리 준비: {resolved.name}",
+        )
+        return ingest_source(
+            resolved,
+            repo=repo,
+            config=config,
+            pack_name=pack_name,
+            progress_callback=progress_callback,
+        )
+
+    from gasset_vault.ingest.unpacker import STANDARD_EXTENSIONS
+
+    has_loose = any(
+        p.is_file() and p.suffix.lower().lstrip(".") in STANDARD_EXTENSIONS for p in resolved.rglob("*")
+    )
+    pack_total = len(archives) + (1 if has_loose else 0)
+    _emit(
+        progress_callback,
+        phase="scan",
+        pack_index=0,
+        pack_total=pack_total,
+        current_pack="",
+        message=f"총 {pack_total}개 팩/항목 발견 (아카이브 {len(archives)}개{', 개별 에셋 포함' if has_loose else ''})",
+    )
 
     agg = IngestResult(pack_name=pack_name or resolved.name)
-    for archive in archives:
+    for pack_idx, archive in enumerate(archives, start=1):
+        def _archive_cb(ev: dict[str, Any], _pi: int = pack_idx, _pt: int = pack_total) -> None:
+            _emit(progress_callback, pack_index=_pi, pack_total=_pt, **ev)
+
         try:
-            sub = ingest_source(archive, repo=repo, config=config, pack_name=archive.stem)
+            sub = ingest_source(
+                archive,
+                repo=repo,
+                config=config,
+                pack_name=archive.stem,
+                progress_callback=_archive_cb,
+            )
             agg.total_files += sub.total_files
             agg.added_assets += sub.added_assets
             agg.deduplicated_assets += sub.deduplicated_assets
@@ -314,6 +475,17 @@ def ingest_source_recursive(
                     "errors": sub.errors,
                 }
             )
+            _emit(
+                progress_callback,
+                phase="pack_done",
+                pack_index=pack_idx,
+                pack_total=pack_total,
+                current_pack=archive.stem,
+                added_assets=agg.added_assets,
+                deduplicated_assets=agg.deduplicated_assets,
+                errors_count=len(agg.errors),
+                message=f"팩 완료 ({pack_idx}/{pack_total}): {archive.stem}",
+            )
         except Exception as exc:
             msg = f"[{archive.name}] {exc}"
             agg.errors.append(msg)
@@ -328,15 +500,30 @@ def ingest_source_recursive(
                     "errors": [str(exc)],
                 }
             )
+            _emit(
+                progress_callback,
+                phase="pack_done",
+                pack_index=pack_idx,
+                pack_total=pack_total,
+                current_pack=archive.stem,
+                added_assets=agg.added_assets,
+                deduplicated_assets=agg.deduplicated_assets,
+                errors_count=len(agg.errors),
+                message=f"팩 실패 ({pack_idx}/{pack_total}): {archive.stem}",
+            )
 
     # Also ingest any loose standard asset files inside the directory tree
-    from gasset_vault.ingest.unpacker import STANDARD_EXTENSIONS
-
-    has_loose = any(
-        p.is_file() and p.suffix.lower().lstrip(".") in STANDARD_EXTENSIONS for p in resolved.rglob("*")
-    )
     if has_loose:
-        loose_res = ingest_source(resolved, repo=repo, config=config, pack_name=pack_name or resolved.name)
+        def _loose_cb(ev: dict[str, Any], _pi: int = pack_total, _pt: int = pack_total) -> None:
+            _emit(progress_callback, pack_index=_pi, pack_total=_pt, **ev)
+
+        loose_res = ingest_source(
+            resolved,
+            repo=repo,
+            config=config,
+            pack_name=pack_name or resolved.name,
+            progress_callback=_loose_cb,
+        )
         agg.total_files += loose_res.total_files
         agg.added_assets += loose_res.added_assets
         agg.deduplicated_assets += loose_res.deduplicated_assets
